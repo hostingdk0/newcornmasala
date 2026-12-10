@@ -1,29 +1,45 @@
+import Link from "next/link";
 import { requireAdmin } from "@/lib/auth";
 import { prisma, withDb } from "@/lib/db";
 import { getSettings } from "@/lib/settings";
-import { paiseToRupees } from "@/lib/utils";
-import { UploadForm } from "@/components/admin/upload-form";
+import { appUrl, paiseToRupees } from "@/lib/utils";
+import { peekNextPublicId } from "@/lib/short-id";
+import { getEnv } from "@/lib/env";
+import { VideoStudioForm } from "@/components/admin/video-studio-form";
 
 export const dynamic = "force-dynamic";
 
 export default async function NewVideoPage() {
   await requireAdmin();
-  const [categories, settings] = await Promise.all([
+  const env = getEnv();
+  const [categories, settings, nextPublicId] = await Promise.all([
     withDb(() => prisma.category.findMany({ orderBy: { name: "asc" } }), []),
     getSettings(),
+    withDb(() => peekNextPublicId(), 1000),
   ]);
   return (
-    <main className="mx-auto max-w-4xl space-y-6 p-4 md:p-8">
-      <div>
-        <h1 className="text-2xl font-semibold">Upload video</h1>
-        <p className="text-sm text-muted-foreground">
-          Original files stay in private storage. FFmpeg generates an independent preview.
-        </p>
+    <main className="mx-auto max-w-5xl space-y-5 p-4 md:p-8">
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-semibold">Upload Video</h1>
+          <p className="text-sm text-muted-foreground">Upload and configure your video.</p>
+        </div>
+        <Link
+          href="/admin/videos/new"
+          className="inline-flex h-9 min-h-0 items-center rounded-lg border border-[#2C2C30] px-3 text-xs text-[#A1A1AA]"
+        >
+          New video
+        </Link>
       </div>
-      <UploadForm
+      <VideoStudioForm
+        mode="create"
         categories={categories}
         defaultPrice={paiseToRupees(settings.defaultPricePaise)}
         defaultPreview={settings.defaultPreviewDuration}
+        nextPublicId={nextPublicId}
+        siteOrigin={appUrl()}
+        maxVideoBytes={env.maxVideoBytes}
+        maxImageBytes={env.maxImageBytes}
       />
     </main>
   );

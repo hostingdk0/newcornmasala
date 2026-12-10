@@ -9,7 +9,7 @@ import {
   Unlock,
 } from "lucide-react";
 import { VideoPlayer } from "@/components/video/player";
-import { Input } from "@/components/ui/input";
+import { AuthModal } from "@/components/auth/auth-modal";
 import { formatDurationLong, formatInrExact, formatInrFromPaise } from "@/lib/utils";
 import { toast } from "sonner";
 
@@ -28,12 +28,14 @@ type Props = {
   qualityLabel: string | null;
   secureCheckout: boolean;
   purchased?: boolean;
+  loggedIn: boolean;
+  processing?: boolean;
 };
 
 export function VideoPageClient(props: Props) {
-  const [email, setEmail] = useState("");
   const [busy, setBusy] = useState(false);
-  const [showEmail, setShowEmail] = useState(false);
+  const [authOpen, setAuthOpen] = useState(false);
+  const [loggedIn, setLoggedIn] = useState(props.loggedIn);
 
   async function trackPreview() {
     fetch("/api/analytics/event", {
@@ -59,22 +61,19 @@ export function VideoPageClient(props: Props) {
 
   async function startPayment() {
     if (props.unlocked) return;
-    if (!showEmail) {
-      setShowEmail(true);
-      return;
-    }
-    if (!email.trim()) {
-      toast.error("Enter an email to restore this purchase later.");
-      return;
-    }
     setBusy(true);
     try {
       const res = await fetch("/api/payments/orders", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ publicId: props.publicId, email }),
+        body: JSON.stringify({ publicId: props.publicId }),
       });
       const data = await res.json();
+      if (res.status === 401) {
+        setAuthOpen(true);
+        setBusy(false);
+        return;
+      }
       if (!res.ok) throw new Error(data.error || "Could not start payment");
       window.location.href = data.redirectUrl;
     } catch (error) {
@@ -83,12 +82,16 @@ export function VideoPageClient(props: Props) {
     }
   }
 
-  const meta = [
-    formatDurationLong(props.durationSec),
-    props.qualityLabel,
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  function requestUnlock() {
+    if (props.unlocked) return;
+    if (!loggedIn) {
+      setAuthOpen(true);
+      return;
+    }
+    startPayment();
+  }
+
+  const meta = [formatDurationLong(props.durationSec), props.qualityLabel].filter(Boolean).join(" · ");
 
   return (
     <div className="overflow-x-hidden">
@@ -98,7 +101,10 @@ export function VideoPageClient(props: Props) {
         posterUrl={props.posterUrl}
         unlocked={props.unlocked}
         durationSec={props.durationSec}
+        pricePaise={props.pricePaise}
+        processing={props.processing}
         onPreviewPlay={trackPreview}
+        onUnlock={requestUnlock}
       />
 
       <div className="mt-3 flex items-start justify-between gap-3">
@@ -127,24 +133,10 @@ export function VideoPageClient(props: Props) {
           {props.allowDownload ? <Benefit>Video download</Benefit> : null}
         </ul>
 
-        {showEmail && !props.unlocked ? (
-          <div className="mt-4">
-            <Input
-              type="email"
-              required
-              autoFocus
-              placeholder="Email for purchase recovery"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              className="h-11 min-h-0 border-[#2C2C30] bg-[#09090B] text-sm"
-            />
-          </div>
-        ) : null}
-
         {!props.unlocked ? (
           <button
             type="button"
-            onClick={startPayment}
+            onClick={requestUnlock}
             disabled={busy}
             className="mt-4 flex h-12 min-h-0 w-full items-center justify-center gap-2 rounded-lg bg-[#FF7A00] text-[15px] font-bold text-white disabled:opacity-60"
           >
@@ -185,6 +177,16 @@ export function VideoPageClient(props: Props) {
           Secure checkout
         </p>
       ) : null}
+
+      <AuthModal
+        open={authOpen}
+        onClose={() => setAuthOpen(false)}
+        onAuthenticated={() => {
+          setLoggedIn(true);
+          setAuthOpen(false);
+          startPayment();
+        }}
+      />
     </div>
   );
 }

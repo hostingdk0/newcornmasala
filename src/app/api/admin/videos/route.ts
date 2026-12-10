@@ -64,6 +64,7 @@ export async function POST(request: NextRequest) {
     allowDownload: form.get("allowDownload") === "true" || form.get("allowDownload") === "on",
     showOnHomepage: form.get("showOnHomepage") === "true" || form.get("showOnHomepage") === "on",
     featured: form.get("featured") === "true" || form.get("featured") === "on",
+    showRelated: form.get("showRelated") === "true" || form.get("showRelated") === "on",
     status: form.get("status") || "DRAFT",
     rightsConfirmed: form.get("rightsConfirmed") === "true" || form.get("rightsConfirmed") === "on",
     generatePreview: form.get("generatePreview") !== "false",
@@ -72,7 +73,7 @@ export async function POST(request: NextRequest) {
   if (!parsed.success) {
     return NextResponse.json({ error: parsed.error.issues[0]?.message || "Invalid form" }, { status: 400 });
   }
-  if (!parsed.data.rightsConfirmed) {
+  if (parsed.data.status === "PUBLISHED" && !parsed.data.rightsConfirmed) {
     return NextResponse.json(
       { error: "Distribution rights must be confirmed before publishing." },
       { status: 400 },
@@ -100,6 +101,15 @@ export async function POST(request: NextRequest) {
 
   const settings = await getSettings();
   const canTranscode = await hasFfmpeg();
+  if (!previewFile && !canTranscode) {
+    return NextResponse.json(
+      {
+        error:
+          "A preview could not be generated because FFmpeg is unavailable. Upload a separate preview MP4 or install FFmpeg.",
+      },
+      { status: 400 },
+    );
+  }
   const publicId = await allocatePublicId(
     parsed.data.customPublicId ? Number(parsed.data.customPublicId) : null,
   );
@@ -143,9 +153,10 @@ export async function POST(request: NextRequest) {
       featured: parsed.data.featured,
       status: parsed.data.status,
       publishedAt: parsed.data.status === "PUBLISHED" ? new Date() : null,
-      rightsConfirmed: true,
-      processingStatus: canTranscode ? "PROCESSING" : "READY",
-      processingProgress: canTranscode ? 5 : 100,
+      rightsConfirmed: parsed.data.rightsConfirmed,
+      processingStatus: "PROCESSING",
+      processingProgress: 5,
+      showRelated: parsed.data.showRelated,
       categoryId: parsed.data.categoryId || null,
       assets: {
         create: {
@@ -179,6 +190,13 @@ export async function POST(request: NextRequest) {
     id: video.id,
     publicId: video.publicId,
     url: `/${video.publicId}`,
+    title: video.title,
+    pricePaise: video.pricePaise,
+    previewDurationSec: video.previewDurationSec,
+    durationSec: video.durationSec,
+    status: video.status,
+    processingStatus: video.processingStatus,
+    processingProgress: video.processingProgress,
   });
   } catch (error) {
     console.error("Video upload failed", error);

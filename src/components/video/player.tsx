@@ -1,8 +1,17 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Lock, Maximize, Play, Volume2, VolumeX } from "lucide-react";
-import { formatDuration } from "@/lib/utils";
+import { Lock, Maximize, Play, Volume2, VolumeX, X } from "lucide-react";
+import { formatDuration, formatInrFromPaise } from "@/lib/utils";
+
+type PlayerMode =
+  | "loading"
+  | "ready"
+  | "playing"
+  | "paused"
+  | "ended"
+  | "unavailable"
+  | "unlocked";
 
 type Props = {
   previewUrl: string | null;
@@ -10,7 +19,10 @@ type Props = {
   posterUrl: string | null;
   unlocked: boolean;
   durationSec: number;
+  pricePaise: number;
+  processing?: boolean;
   onPreviewPlay?: () => void;
+  onUnlock?: () => void;
 };
 
 export function VideoPlayer({
@@ -19,34 +31,74 @@ export function VideoPlayer({
   posterUrl,
   unlocked,
   durationSec,
+  pricePaise,
+  processing = false,
   onPreviewPlay,
+  onUnlock,
 }: Props) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const shellRef = useRef<HTMLDivElement>(null);
   const src = unlocked ? fullUrl : previewUrl;
-  const [overlay, setOverlay] = useState(!unlocked);
+  const [mode, setMode] = useState<PlayerMode>(
+    unlocked ? "unlocked" : src || processing ? "loading" : "unavailable",
+  );
+  const [showPurchase, setShowPurchase] = useState(false);
   const [current, setCurrent] = useState(0);
+  const [mediaDuration, setMediaDuration] = useState(0);
   const [muted, setMuted] = useState(false);
   const [paused, setPaused] = useState(true);
   const tracked = useRef(false);
 
   useEffect(() => {
-    setOverlay(!unlocked);
     tracked.current = false;
     setCurrent(0);
-  }, [unlocked, src]);
+    setShowPurchase(false);
+    setPaused(true);
+    if (unlocked) {
+      setMode("unlocked");
+      return;
+    }
+    if (!src) {
+      setMediaDuration(0);
+      setMode(processing ? "loading" : "unavailable");
+      return;
+    }
+    const video = videoRef.current;
+    if (video && video.readyState >= 1) {
+      const duration = video.duration;
+      setMediaDuration(Number.isFinite(duration) ? duration : 0);
+      setMode("ready");
+    } else {
+      setMediaDuration(0);
+      setMode("loading");
+    }
+  }, [unlocked, src, processing]);
+
+  const displayDuration = durationSec > 0 ? durationSec : mediaDuration;
+  const barDuration = unlocked
+    ? displayDuration || mediaDuration
+    : mediaDuration || displayDuration;
+  const progress = barDuration > 0 ? Math.min(100, (current / barDuration) * 100) : 0;
+  const showPlayOverlay =
+    paused && !showPurchase && mode !== "loading" && mode !== "unavailable";
 
   function replayPreview() {
     const video = videoRef.current;
-    if (!video || !src) return;
-    setOverlay(false);
+    if (!video || !previewUrl || unlocked) return;
+    setShowPurchase(false);
     video.currentTime = 0;
-    video.play().catch(() => {});
+    setCurrent(0);
+    setMode("playing");
+    video.play().catch(() => setMode("paused"));
   }
 
   function togglePlay() {
     const video = videoRef.current;
-    if (!video || overlay) return;
+    if (!video || !src || showPurchase) return;
+    if (mode === "ended" && !unlocked) {
+      replayPreview();
+      return;
+    }
     if (video.paused) video.play().catch(() => {});
     else video.pause();
   }
@@ -68,7 +120,25 @@ export function VideoPlayer({
     node.requestFullscreen().catch(() => {});
   }
 
-  const progress = durationSec > 0 ? Math.min(100, (current / durationSec) * 100) : 0;
+  function seek(event: React.MouseEvent<HTMLDivElement>) {
+    const video = videoRef.current;
+    if (!video || !src || showPurchase) return;
+    const duration = video.duration || mediaDuration;
+    if (!duration) return;
+    const rect = event.currentTarget.getBoundingClientRect();
+    const ratio = Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width));
+    video.currentTime = ratio * duration;
+    setCurrent(video.currentTime);
+  }
+
+  function retryLoad() {
+    const video = videoRef.current;
+    if (!src) return;
+    setMode("loading");
+    if (video) {
+      video.load();
+    }
+  }
 
   return (
     <div ref={shellRef} className="w-full">
@@ -83,41 +153,65 @@ export function VideoPlayer({
           controls={false}
           src={src || undefined}
           onClick={togglePlay}
+          onLoadedMetadata={() => {
+            const duration = videoRef.current?.duration || 0;
+            setMediaDuration(Number.isFinite(duration) ? duration : 0);
+            if (!unlocked) setMode((prev) => (prev === "playing" ? prev : "ready"));
+          }}
+          onCanPlay={() => {
+            if (!unlocked) {
+              setMode((prev) =>
+                prev === "playing" || prev === "ended" || prev === "paused" ? prev : "ready",
+              );
+            }
+          }}
           onPlay={() => {
             setPaused(false);
+            setMode(unlocked ? "unlocked" : "playing");
             if (!unlocked && !tracked.current) {
               tracked.current = true;
               onPreviewPlay?.();
             }
           }}
-          onPause={() => setPaused(true)}
+          onPause={() => {
+            setPaused(true);
+            if (mode === "ended") return;
+            setMode(unlocked ? "unlocked" : "paused");
+          }}
           onTimeUpdate={() => {
             setCurrent(videoRef.current?.currentTime || 0);
           }}
           onEnded={() => {
             setPaused(true);
-            if (!unlocked) {
-              setOverlay(true);
-              setCurrent(videoRef.current?.duration || current);
-            }
+            setMode("ended");
+            setCurrent(videoRef.current?.duration || current);
+            if (!unlocked) setShowPurchase(true);
+          }}
+          onError={() => {
+            if (!unlocked) setMode("unavailable");
           }}
         />
-        {(!unlocked && overlay) || !src ? (
-          <div className="absolute inset-0 flex flex-col items-center justify-center bg-[#1C1C20] text-center">
-            <Lock className="h-8 w-8 text-[#FF7A00]" strokeWidth={1.75} />
-            <p className="mt-3 text-[16px] font-bold text-[#F4F4F5]">Full video locked</p>
-            <p className="mt-1 text-[13px] text-[#A1A1AA]">Free preview ended</p>
+
+        {!unlocked && mode === "loading" ? (
+          <div className="absolute inset-0 flex flex-col items-center justify-center bg-[#1C1C20]/80 text-center">
+            <p className="text-[14px] text-[#A1A1AA]">Loading preview…</p>
+          </div>
+        ) : null}
+
+        {!unlocked && mode === "unavailable" ? (
+          <div className="absolute inset-0 flex flex-col items-center justify-center bg-[#1C1C20] px-6 text-center">
+            <p className="text-[16px] font-bold text-[#F4F4F5]">Unable to load preview. Please try again.</p>
             <button
               type="button"
-              aria-label="Replay preview"
-              onClick={replayPreview}
-              disabled={!previewUrl}
-              className="mt-4 flex h-10 w-10 min-h-0 items-center justify-center rounded-full bg-[#FF7A00] text-white disabled:opacity-50"
+              onClick={retryLoad}
+              className="mt-4 h-11 rounded-lg bg-[#FF7A00] px-5 text-[14px] font-bold text-white"
             >
-              <Play className="ml-0.5 h-4 w-4 fill-white" />
+              Retry
             </button>
           </div>
-        ) : paused ? (
+        ) : null}
+
+        {showPlayOverlay ? (
           <button
             type="button"
             aria-label="Play"
@@ -129,11 +223,45 @@ export function VideoPlayer({
             </span>
           </button>
         ) : null}
+
+        {!unlocked && showPurchase ? (
+          <div className="absolute inset-0 flex items-center justify-center bg-black/55 p-4">
+            <div className="relative w-full max-w-[360px] rounded-2xl bg-[#1C1C20] p-6 text-center shadow-2xl">
+              <button
+                type="button"
+                aria-label="Close"
+                onClick={() => setShowPurchase(false)}
+                className="absolute top-3 right-3 inline-flex h-8 w-8 min-h-0 items-center justify-center text-[#A1A1AA]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+              <Lock className="mx-auto h-8 w-8 text-[#FF7A00]" strokeWidth={1.75} />
+              <h2 className="mt-3 text-[18px] font-bold text-white">Want to watch the full video?</h2>
+              <p className="mt-2 text-[14px] text-[#A1A1AA]">
+                Unlock the full video instantly for only {formatInrFromPaise(pricePaise)}.
+              </p>
+              <button
+                type="button"
+                onClick={onUnlock}
+                className="mt-5 flex h-12 min-h-0 w-full items-center justify-center rounded-lg bg-[#FF7A00] text-[15px] font-bold text-white"
+              >
+                Unlock Full Video — {formatInrFromPaise(pricePaise)}
+              </button>
+              <button
+                type="button"
+                onClick={replayPreview}
+                className="mt-3 flex h-11 min-h-0 w-full items-center justify-center rounded-lg border border-[#3F3F46] bg-transparent text-[14px] font-medium text-[#F4F4F5]"
+              >
+                Watch Preview Again
+              </button>
+            </div>
+          </div>
+        ) : null}
       </div>
 
       <div className="mt-2 flex items-center justify-between text-[12px] text-[#A1A1AA]">
         <span>
-          {formatDuration(current)} / {formatDuration(durationSec)}
+          {formatDuration(current)} / {formatDuration(displayDuration)}
         </span>
         <div className="flex items-center gap-2">
           <button
@@ -154,7 +282,16 @@ export function VideoPlayer({
           </button>
         </div>
       </div>
-      <div className="mt-1.5 h-[3px] w-full overflow-hidden rounded-full bg-[#2C2C30]">
+      <div
+        role="slider"
+        aria-label="Seek"
+        aria-valuemin={0}
+        aria-valuemax={Math.round(barDuration)}
+        aria-valuenow={Math.round(current)}
+        tabIndex={0}
+        onClick={seek}
+        className="mt-1.5 h-3 w-full cursor-pointer overflow-hidden rounded-full bg-[#2C2C30]"
+      >
         <div className="h-full bg-[#FF7A00]" style={{ width: `${progress}%` }} />
       </div>
     </div>

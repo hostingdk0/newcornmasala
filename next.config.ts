@@ -9,7 +9,20 @@ const nextConfig: NextConfig = {
       { protocol: "https", hostname: "www.masalacorn.com" },
     ],
   },
-  serverExternalPackages: ["@prisma/client", "bcryptjs", "@prisma/adapter-pg", "pg"],
+  serverExternalPackages: [
+    "@prisma/client",
+    "bcryptjs",
+    "@prisma/adapter-pg",
+    "pg",
+    "ffmpeg-static",
+    "ffprobe-static",
+  ],
+  outputFileTracingIncludes: {
+    "/*": [
+      "./node_modules/ffmpeg-static/**/*",
+      "./node_modules/ffprobe-static/**/*",
+    ],
+  },
   experimental: {
     proxyClientMaxBodySize: "512mb",
     serverActions: {

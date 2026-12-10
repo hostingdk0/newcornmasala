@@ -110,6 +110,22 @@ function nowIso() {
   return new Date().toISOString();
 }
 
+function normalizeLegacyRows(store: Store) {
+  for (const row of store.customers) {
+    if (!row.username) {
+      const email = String(row.email || "user");
+      const prefix = email.includes("@") ? email.split("@")[0] : email;
+      row.username = `${prefix}-${String(row.id || "user").slice(0, 6)}`;
+    }
+    if (!row.passwordHash) {
+      row.passwordHash = "$2a$12$invalidplaceholderhashinvalidplaceholderhashinv";
+    }
+  }
+  for (const row of store.videos) {
+    if (row.showRelated === undefined) row.showRelated = true;
+  }
+}
+
 function emptyStore(): Store {
   const createdAt = nowIso();
   return {
@@ -208,6 +224,7 @@ async function loadStore(): Promise<Store> {
       base[key] = Array.isArray(parsed[key]) ? parsed[key] : base[key];
     }
     cached = revive(base) as Store;
+    normalizeLegacyRows(cached);
     return cached;
   } catch {
     cached = emptyStore();

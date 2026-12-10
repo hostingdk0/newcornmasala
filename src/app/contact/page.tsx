@@ -3,7 +3,7 @@ import { SiteHeader } from "@/components/site/header";
 import { SiteFooter } from "@/components/site/footer";
 import { isDatabaseEnabled } from "@/lib/db";
 import { getSettings } from "@/lib/settings";
-import { RecoverForm } from "@/components/site/recover-form";
+import Link from "next/link";
 
 export const dynamic = "force-dynamic";
 
@@ -23,10 +23,23 @@ export default async function ContactPage() {
           <div className="mt-8 rounded-xl border border-border bg-card p-5">
             <h2 className="font-medium">Restore a purchase</h2>
             <p className="mt-1 text-sm text-muted-foreground">
-              Use the email from checkout. In development a recovery token is shown on screen because no
-              mail provider is configured.
+              Log in with your username to access purchases on any device. If you lost your password, use a
+              one-time recovery code.
             </p>
-            <RecoverForm />
+            <div className="mt-4 flex flex-wrap gap-2">
+              <Link
+                href="/account/login"
+                className="inline-flex h-11 items-center rounded-lg bg-[#FF7A00] px-4 text-sm font-bold text-white"
+              >
+                Login
+              </Link>
+              <Link
+                href="/account/recover"
+                className="inline-flex h-11 items-center rounded-lg border border-border px-4 text-sm"
+              >
+                Use recovery code
+              </Link>
+            </div>
           </div>
         ) : null}
       </main>

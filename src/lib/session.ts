@@ -15,7 +15,8 @@ export type AdminSession = {
 
 export type CustomerSession = {
   sub: string;
-  email: string;
+  username: string;
+  email?: string;
   role: "customer";
 };
 
@@ -61,9 +62,14 @@ export async function getCustomerSession(): Promise<CustomerSession | null> {
   const jar = await cookies();
   const token = jar.get(CUSTOMER_COOKIE)?.value;
   if (!token) return null;
-  const session = await readToken<CustomerSession>(token);
+  const session = await readToken<CustomerSession & { email?: string }>(token);
   if (!session || session.role !== "customer") return null;
-  return session;
+  return {
+    sub: session.sub,
+    username: session.username || session.email || "customer",
+    email: session.email,
+    role: "customer",
+  };
 }
 
 export async function getOrCreateVisitorId(): Promise<string> {
@@ -81,4 +87,15 @@ export function cookieOptions(maxAge: number) {
     path: "/",
     maxAge,
   };
+}
+
+export async function customerAuthCookie(
+  customer: { id: string; username: string; email?: string | null },
+) {
+  return signCustomerSession({
+    sub: customer.id,
+    username: customer.username,
+    email: customer.email || undefined,
+    role: "customer",
+  });
 }

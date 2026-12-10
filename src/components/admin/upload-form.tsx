@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -8,10 +8,34 @@ import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Progress } from "@/components/ui/progress";
-import { Copy, ExternalLink } from "lucide-react";
+import { Copy, ExternalLink, Pencil, Plus, ListVideo } from "lucide-react";
+import { formatDurationLong, formatInrFromPaise } from "@/lib/utils";
 import { toast } from "sonner";
 
 type Category = { id: string; name: string };
+
+type UploadResult = {
+  id: string;
+  publicId: number;
+  url: string;
+  title: string;
+  pricePaise: number;
+  previewDurationSec: number;
+};
+
+type VideoStatus = {
+  title: string;
+  pricePaise: number;
+  durationSec: number;
+  previewDurationSec: number;
+  processingStatus: string;
+  processingLabel: string;
+  processingProgress: number;
+  processingError: string | null;
+  status: string;
+  thumbnailUrl: string | null;
+  url: string;
+};
 
 export function UploadForm({
   categories,
@@ -25,14 +49,35 @@ export function UploadForm({
   const router = useRouter();
   const [progress, setProgress] = useState(0);
   const [busy, setBusy] = useState(false);
-  const [result, setResult] = useState<{ publicId: number; url: string } | null>(null);
+  const [result, setResult] = useState<UploadResult | null>(null);
+  const [status, setStatus] = useState<VideoStatus | null>(null);
+
+  useEffect(() => {
+    if (!result?.id) return;
+    let stop = false;
+    async function poll() {
+      const res = await fetch(`/api/admin/videos/${result!.id}`);
+      if (!res.ok || stop) return;
+      const data = await res.json();
+      setStatus(data.video);
+      if (data.video?.processingStatus === "PROCESSING" || data.video?.processingStatus === "PENDING") {
+        setTimeout(poll, 2000);
+      }
+    }
+    poll();
+    return () => {
+      stop = true;
+    };
+  }, [result]);
 
   async function onSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const form = e.currentTarget;
     const data = new FormData(form);
-    data.set("allowDownload", (form.querySelector("#allowDownload") as HTMLButtonElement)?.dataset.state === "checked" ? "true" : data.get("allowDownload") ? "true" : "false");
-    data.set("showOnHomepage", (form.querySelector("#showOnHomepage") as HTMLButtonElement)?.dataset.state === "checked" ? "true" : "true");
+    data.set("allowDownload", (form.querySelector("#allowDownload") as HTMLButtonElement)?.dataset.state === "checked" ? "true" : "false");
+    data.set("showOnHomepage", (form.querySelector("#showOnHomepage") as HTMLButtonElement)?.dataset.state === "checked" ? "true" : "false");
+    data.set("showRelated", (form.querySelector("#showRelated") as HTMLButtonElement)?.dataset.state === "checked" ? "true" : "false");
+    data.set("featured", (form.querySelector("#featured") as HTMLButtonElement)?.dataset.state === "checked" ? "true" : "false");
     setBusy(true);
     setProgress(5);
     await new Promise<void>((resolve, reject) => {
@@ -44,16 +89,23 @@ export function UploadForm({
         }
       };
       xhr.onload = () => {
-        let json: { error?: string; publicId?: number; url?: string } | null = null;
+        let json: { error?: string } & Partial<UploadResult> | null = null;
         try {
           json = JSON.parse(xhr.responseText);
         } catch {
           json = null;
         }
-        if (xhr.status >= 200 && xhr.status < 300 && json?.publicId && json.url) {
-          setResult({ publicId: json.publicId, url: json.url });
+        if (xhr.status >= 200 && xhr.status < 300 && json?.publicId && json.url && json.id) {
+          setResult({
+            id: json.id,
+            publicId: json.publicId,
+            url: json.url,
+            title: json.title || "",
+            pricePaise: json.pricePaise || 0,
+            previewDurationSec: json.previewDurationSec || defaultPreview,
+          });
           setProgress(100);
-          toast.success(`Published as ${json.url}`);
+          toast.success(`Saved as ${json.url}`);
           resolve();
           return;
         }
@@ -73,18 +125,44 @@ export function UploadForm({
 
   if (result) {
     const absolute = `${window.location.origin}${result.url}`;
+    const processing = status?.processingStatus || "PROCESSING";
+    const ready = processing === "READY";
     return (
-      <div className="space-y-4 rounded-xl border border-border bg-card p-6">
-        <h2 className="text-xl font-semibold">Video created</h2>
-        <p className="text-muted-foreground">
-          Short link: <span className="text-foreground">{absolute}</span>
-        </p>
+      <div className="space-y-5 rounded-xl border border-border bg-card p-6">
+        <div className="flex flex-col gap-4 sm:flex-row">
+          <div className="aspect-video w-full overflow-hidden rounded-lg bg-[#09090B] sm:h-28 sm:w-48 sm:flex-none sm:aspect-auto">
+            {status?.thumbnailUrl ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={status.thumbnailUrl} alt="" className="h-full w-full object-cover" />
+            ) : null}
+          </div>
+          <div className="min-w-0 flex-1">
+            <h2 className="text-xl font-semibold">{status?.title || result.title}</h2>
+            <dl className="mt-3 grid gap-1 text-sm text-muted-foreground">
+              <div>Full video duration: {formatDurationLong(status?.durationSec || 0)}</div>
+              <div>Preview duration: {status?.previewDurationSec || result.previewDurationSec}s</div>
+              <div>Price: {formatInrFromPaise(status?.pricePaise || result.pricePaise)}</div>
+              <div>
+                Processing: {status?.processingLabel || processing}
+                {processing === "PROCESSING" ? ` ${status?.processingProgress || 0}%` : ""}
+              </div>
+              <div>Publishing: {status?.status || "PUBLISHED"}</div>
+              <div>Short link: {absolute}</div>
+            </dl>
+            {processing === "FAILED" && status?.processingError ? (
+              <p className="mt-3 text-sm text-red-400">{status.processingError}</p>
+            ) : null}
+            {!ready ? (
+              <p className="mt-3 text-sm text-amber-400">
+                Preview is still processing. Do not share as ready until processing completes.
+              </p>
+            ) : (
+              <p className="mt-3 text-sm text-emerald-400">Video Ready</p>
+            )}
+          </div>
+        </div>
         <div className="flex flex-wrap gap-2">
-          <Button
-            type="button"
-            variant="secondary"
-            onClick={() => navigator.clipboard.writeText(absolute)}
-          >
+          <Button type="button" variant="secondary" onClick={() => navigator.clipboard.writeText(absolute)}>
             <Copy /> Copy Link
           </Button>
           <Button asChild>
@@ -92,8 +170,14 @@ export function UploadForm({
               <ExternalLink /> Open Link
             </a>
           </Button>
+          <Button variant="outline" onClick={() => router.push(`/admin/videos/${result.id}`)}>
+            <Pencil /> Edit Video
+          </Button>
+          <Button variant="outline" onClick={() => window.location.reload()}>
+            <Plus /> Upload Another Video
+          </Button>
           <Button variant="outline" onClick={() => router.push("/admin/videos")}>
-            All videos
+            <ListVideo /> All Videos
           </Button>
         </div>
       </div>
@@ -184,6 +268,15 @@ export function UploadForm({
           <span>Show on homepage</span>
           <input type="hidden" name="showOnHomepage" value="true" />
           <Switch id="showOnHomepage" defaultChecked />
+        </label>
+        <label className="flex items-center justify-between rounded-xl border border-border bg-card px-4 py-3">
+          <span>Show related videos</span>
+          <input type="hidden" name="showRelated" value="true" />
+          <Switch id="showRelated" defaultChecked />
+        </label>
+        <label className="flex items-center justify-between rounded-xl border border-border bg-card px-4 py-3">
+          <span>Featured</span>
+          <Switch id="featured" />
         </label>
         <label className="flex items-center justify-between rounded-xl border border-border bg-card px-4 py-3 sm:col-span-2">
           <span>I confirm distribution rights for this video</span>

@@ -1,11 +1,19 @@
 import { NextResponse } from "next/server";
 import { isDatabaseEnabled } from "@/lib/db";
-import { getAdminSession } from "@/lib/session";
+import { getAdminSession, getCustomerSession } from "@/lib/session";
 
 export async function requireAdminApi() {
   const session = await getAdminSession();
   if (!session) {
     return { session: null, error: NextResponse.json({ error: "Unauthorized" }, { status: 401 }) };
+  }
+  return { session, error: null };
+}
+
+export async function requireCustomerApi() {
+  const session = await getCustomerSession();
+  if (!session) {
+    return { session: null, error: NextResponse.json({ error: "Login required." }, { status: 401 }) };
   }
   return { session, error: null };
 }

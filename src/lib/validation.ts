@@ -5,6 +5,45 @@ export const loginSchema = z.object({
   password: z.string().min(8).max(200),
 });
 
+export const customerUsernameSchema = z
+  .string()
+  .trim()
+  .min(3)
+  .max(32)
+  .regex(/^[a-zA-Z0-9_]+$/, "Use letters, numbers, or underscores only.");
+
+export const customerRegisterSchema = z
+  .object({
+    username: customerUsernameSchema,
+    password: z.string().min(8).max(200),
+    confirmPassword: z.string().min(8).max(200),
+  })
+  .refine((value) => value.password === value.confirmPassword, {
+    message: "Passwords do not match.",
+    path: ["confirmPassword"],
+  });
+
+export const customerLoginSchema = z.object({
+  username: customerUsernameSchema,
+  password: z.string().min(1).max(200),
+});
+
+export const customerPasswordSchema = z
+  .object({
+    currentPassword: z.string().min(1).max(200),
+    password: z.string().min(8).max(200),
+    confirmPassword: z.string().min(8).max(200),
+  })
+  .refine((value) => value.password === value.confirmPassword, {
+    message: "Passwords do not match.",
+    path: ["confirmPassword"],
+  });
+
+export const customerRecoverSchema = z.object({
+  username: customerUsernameSchema,
+  code: z.string().trim().min(8).max(20),
+});
+
 export const videoFormSchema = z.object({
   title: z.string().min(2).max(160),
   description: z.string().max(4000).optional().default(""),
@@ -20,6 +59,7 @@ export const videoFormSchema = z.object({
   rightsConfirmed: z.coerce.boolean(),
   generatePreview: z.coerce.boolean().default(true),
   generateThumbnail: z.coerce.boolean().default(true),
+  showRelated: z.coerce.boolean().default(true),
   relatedVideoIds: z.array(z.string()).optional().default([]),
 });
 
@@ -57,7 +97,7 @@ export const reportSchema = z.object({
 
 export const checkoutSchema = z.object({
   publicId: z.coerce.number().int().min(1000),
-  email: z.string().email(),
+  email: z.string().email().optional(),
 });
 
 export const recoverSchema = z.object({

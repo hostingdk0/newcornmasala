@@ -321,7 +321,11 @@ async function main() {
   const customer = await prisma.customer.upsert({
     where: { email: "demo.buyer@masalacorn.com" },
     update: {},
-    create: { email: "demo.buyer@masalacorn.com" },
+    create: {
+      email: "demo.buyer@masalacorn.com",
+      username: "demo_buyer",
+      passwordHash: await bcrypt.hash("DemoBuyer123", 12),
+    },
   });
   const video1000 = await prisma.video.findUniqueOrThrow({ where: { publicId: 1000 } });
   const existingOrder = await prisma.order.findFirst({

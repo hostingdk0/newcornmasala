@@ -69,6 +69,17 @@ export async function releaseVideoFromPublicId(publicId: number) {
   });
 }
 
+export async function peekNextPublicId(): Promise<number> {
+  const seq = await prisma.appSequence.findUnique({ where: { name: "video_public_id" } });
+  let candidate = seq?.value ?? START_ID;
+  for (let i = 0; i < 10000; i += 1) {
+    const taken = await prisma.shortIdLedger.findUnique({ where: { publicId: candidate } });
+    if (!taken) return candidate;
+    candidate += 1;
+  }
+  return candidate;
+}
+
 export function parsePublicId(value: string): number | null {
   if (!/^\d+$/.test(value)) return null;
   const n = Number(value);

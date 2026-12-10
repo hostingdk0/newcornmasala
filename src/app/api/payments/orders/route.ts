@@ -3,7 +3,7 @@ import { customAlphabet } from "nanoid";
 import { prisma } from "@/lib/db";
 import { checkoutSchema } from "@/lib/validation";
 import { getPaymentProvider } from "@/lib/payments";
-import { cookieOptions, CUSTOMER_COOKIE, signCustomerSession } from "@/lib/session";
+import { requireCustomerApi } from "@/lib/admin-api";
 import { clientIp, rateLimit } from "@/lib/rate-limit";
 import { appUrl } from "@/lib/utils";
 
@@ -15,40 +15,35 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Too many payment attempts." }, { status: 429 });
   }
 
+  const auth = await requireCustomerApi();
+  if (auth.error) return auth.error;
+
   const parsed = checkoutSchema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) {
-    return NextResponse.json({ error: "Valid email is required." }, { status: 400 });
+    return NextResponse.json({ error: "Video is required." }, { status: 400 });
+  }
+
+  const customer = await prisma.customer.findUnique({ where: { id: auth.session!.sub } });
+  if (!customer) {
+    return NextResponse.json({ error: "Login required." }, { status: 401 });
   }
 
   const video = await prisma.video.findFirst({
-    where: { publicId: parsed.data.publicId, status: "PUBLISHED", processingStatus: "READY" },
+    where: { publicId: parsed.data.publicId, status: "PUBLISHED" },
+    include: { assets: true },
   });
-  if (!video) {
+  if (!video || !video.assets.some((asset) => asset.kind === "PREVIEW")) {
     return NextResponse.json({ error: "Video is not available." }, { status: 404 });
   }
-
-  const email = parsed.data.email.trim().toLowerCase();
-  const customer = await prisma.customer.upsert({
-    where: { email },
-    update: {},
-    create: { email },
-  });
 
   const existing = await prisma.purchaseEntitlement.findUnique({
     where: { customerId_videoId: { customerId: customer.id, videoId: video.id } },
   });
   if (existing) {
-    const token = await signCustomerSession({
-      sub: customer.id,
-      email: customer.email,
-      role: "customer",
-    });
-    const res = NextResponse.json({
+    return NextResponse.json({
       alreadyOwned: true,
       redirectUrl: appUrl(`/${video.publicId}?purchased=1`),
     });
-    res.cookies.set(CUSTOMER_COOKIE, token, cookieOptions(60 * 60 * 24 * 30));
-    return res;
   }
 
   const reference = `MC-${nanoid()}`;
@@ -68,7 +63,8 @@ export async function POST(request: NextRequest) {
     orderReference: order.reference,
     amountPaise: video.pricePaise,
     currency: "INR",
-    customerEmail: email,
+    customerEmail: customer.email || undefined,
+    customerUsername: customer.username,
     videoTitle: video.title,
     publicId: video.publicId,
     returnUrl: appUrl(`/${video.publicId}`),
@@ -85,15 +81,8 @@ export async function POST(request: NextRequest) {
     },
   });
 
-  const token = await signCustomerSession({
-    sub: customer.id,
-    email: customer.email,
-    role: "customer",
-  });
-  const res = NextResponse.json({
+  return NextResponse.json({
     orderReference: order.reference,
     redirectUrl: created.redirectUrl,
   });
-  res.cookies.set(CUSTOMER_COOKIE, token, cookieOptions(60 * 60 * 24 * 30));
-  return res;
 }

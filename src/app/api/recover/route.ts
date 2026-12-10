@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { createHash, randomBytes } from "node:crypto";
 import { prisma } from "@/lib/db";
 import { recoverConfirmSchema, recoverSchema } from "@/lib/validation";
-import { cookieOptions, CUSTOMER_COOKIE, signCustomerSession } from "@/lib/session";
+import { cookieOptions, CUSTOMER_COOKIE, customerAuthCookie } from "@/lib/session";
 import { getEnv } from "@/lib/env";
 import { clientIp, rateLimit } from "@/lib/rate-limit";
 
@@ -37,10 +37,10 @@ export async function POST(request: NextRequest) {
       where: { id: customer.id },
       data: { recoveryTokenHash: null, recoveryTokenExpires: null },
     });
-    const jwt = await signCustomerSession({
-      sub: customer.id,
+    const jwt = await customerAuthCookie({
+      id: customer.id,
+      username: customer.username,
       email: customer.email,
-      role: "customer",
     });
     const res = NextResponse.json({ ok: true });
     res.cookies.set(CUSTOMER_COOKIE, jwt, cookieOptions(60 * 60 * 24 * 30));

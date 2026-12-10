@@ -2,7 +2,21 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import ffmpegStatic from "ffmpeg-static";
+import ffprobeStatic from "ffprobe-static";
 import { getEnv } from "@/lib/env";
+
+function ffmpegBin() {
+  const envPath = getEnv().ffmpegPath;
+  if (envPath && envPath !== "ffmpeg") return envPath;
+  return ffmpegStatic || "ffmpeg";
+}
+
+function ffprobeBin() {
+  const envPath = getEnv().ffprobePath;
+  if (envPath && envPath !== "ffprobe") return envPath;
+  return ffprobeStatic?.path || "ffprobe";
+}
 
 function run(bin: string, args: string[]): Promise<{ stdout: string; stderr: string }> {
   return new Promise((resolve, reject) => {
@@ -18,14 +32,14 @@ function run(bin: string, args: string[]): Promise<{ stdout: string; stderr: str
     child.on("error", reject);
     child.on("close", (code) => {
       if (code === 0) resolve({ stdout, stderr });
-      else reject(new Error(`${bin} failed (${code}): ${stderr.slice(-800)}`));
+      else reject(new Error(`${path.basename(bin)} failed (${code}): ${stderr.slice(-800)}`));
     });
   });
 }
 
 export async function hasFfmpeg(): Promise<boolean> {
   try {
-    await run(getEnv().ffmpegPath, ["-version"]);
+    await run(ffmpegBin(), ["-version"]);
     return true;
   } catch {
     return false;
@@ -33,7 +47,7 @@ export async function hasFfmpeg(): Promise<boolean> {
 }
 
 export async function probeDuration(inputPath: string): Promise<number> {
-  const { stdout } = await run(getEnv().ffprobePath, [
+  const { stdout } = await run(ffprobeBin(), [
     "-v",
     "error",
     "-show_entries",
@@ -52,33 +66,56 @@ export async function generatePreview(input: {
   durationSec: number;
 }): Promise<{ path: string; durationSec: number }> {
   const out = path.join(os.tmpdir(), `mc-preview-${crypto.randomUUID()}.mp4`);
-  await run(getEnv().ffmpegPath, [
-    "-y",
-    "-ss",
-    String(Math.max(0, input.startSec)),
-    "-i",
-    input.sourcePath,
-    "-t",
-    String(Math.max(1, input.durationSec)),
-    "-vf",
-    "scale='min(1280,iw)':-2",
-    "-c:v",
-    "libx264",
-    "-preset",
-    "veryfast",
-    "-crf",
-    "23",
-    "-c:a",
-    "aac",
-    "-ac",
-    "2",
-    "-b:a",
-    "128k",
-    "-movflags",
-    "+faststart",
-    out,
-  ]);
+  const start = String(Math.max(0, input.startSec));
+  const length = String(Math.max(1, input.durationSec));
+  try {
+    await run(ffmpegBin(), [
+      "-y",
+      "-ss",
+      start,
+      "-i",
+      input.sourcePath,
+      "-t",
+      length,
+      "-vf",
+      "scale='min(1280,iw)':-2",
+      "-c:v",
+      "libx264",
+      "-preset",
+      "veryfast",
+      "-crf",
+      "23",
+      "-c:a",
+      "aac",
+      "-ac",
+      "2",
+      "-b:a",
+      "128k",
+      "-movflags",
+      "+faststart",
+      out,
+    ]);
+  } catch {
+    await run(ffmpegBin(), [
+      "-y",
+      "-ss",
+      start,
+      "-i",
+      input.sourcePath,
+      "-t",
+      length,
+      "-c:v",
+      "libx264",
+      "-preset",
+      "veryfast",
+      "-an",
+      "-movflags",
+      "+faststart",
+      out,
+    ]);
+  }
   const durationSec = await probeDuration(out);
+  if (!durationSec) throw new Error("Preview file was created but duration could not be read.");
   return { path: out, durationSec };
 }
 
@@ -87,7 +124,7 @@ export async function generateThumbnail(input: {
   atSec?: number;
 }): Promise<string> {
   const out = path.join(os.tmpdir(), `mc-thumb-${crypto.randomUUID()}.jpg`);
-  await run(getEnv().ffmpegPath, [
+  await run(ffmpegBin(), [
     "-y",
     "-ss",
     String(Math.max(0, input.atSec ?? 1)),

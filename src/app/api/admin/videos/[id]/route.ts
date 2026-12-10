@@ -1,13 +1,90 @@
 import { NextRequest, NextResponse } from "next/server";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 import { prisma } from "@/lib/db";
 import { requireAdminApi, requireDatabase } from "@/lib/admin-api";
 import { writeAudit } from "@/lib/audit";
 import { releaseVideoFromPublicId } from "@/lib/short-id";
 import { rupeesToPaise } from "@/lib/utils";
 import { startBackgroundProcessing } from "@/lib/video-process";
+import { processingLabel } from "@/lib/processing-label";
 import { storage } from "@/lib/storage";
-import fs from "node:fs/promises";
-import path from "node:path";
+import { assetUrl } from "@/lib/video-view";
+import { ALLOWED_IMAGE_TYPES, ALLOWED_VIDEO_TYPES } from "@/lib/validation";
+
+export const maxDuration = 300;
+
+function serializeVideo(video: {
+  id: string;
+  publicId: number;
+  title: string;
+  description: string;
+  pricePaise: number;
+  durationSec: number;
+  previewStartSec: number;
+  previewDurationSec: number;
+  allowDownload: boolean;
+  showOnHomepage: boolean;
+  featured: boolean;
+  showRelated: boolean;
+  status: string;
+  processingStatus: string;
+  processingProgress: number;
+  processingError: string | null;
+  categoryId: string | null;
+  assets?: { kind: string; storageKey: string; bucket: string }[];
+}) {
+  const assets = video.assets || [];
+  return {
+    id: video.id,
+    publicId: video.publicId,
+    title: video.title,
+    description: video.description,
+    pricePaise: video.pricePaise,
+    durationSec: video.durationSec,
+    previewStartSec: video.previewStartSec,
+    previewDurationSec: video.previewDurationSec,
+    allowDownload: video.allowDownload,
+    showOnHomepage: video.showOnHomepage,
+    featured: video.featured,
+    showRelated: video.showRelated,
+    status: video.status,
+    processingStatus: video.processingStatus,
+    processingLabel: processingLabel(video.processingStatus),
+    processingProgress: video.processingProgress,
+    processingError: video.processingError,
+    categoryId: video.categoryId,
+    url: `/${video.publicId}`,
+    thumbnailUrl: assetUrl(assets as Array<{ kind: "ORIGINAL" | "PREVIEW" | "THUMBNAIL"; storageKey: string; bucket: string }>, "THUMBNAIL", 86400),
+    hasPreview: assets.some((asset) => asset.kind === "PREVIEW"),
+  };
+}
+
+export async function GET(
+  _request: NextRequest,
+  context: { params: Promise<{ id: string }> },
+) {
+  const auth = await requireAdminApi();
+  if (auth.error) return auth.error;
+  const dbError = requireDatabase();
+  if (dbError) return dbError;
+  const { id } = await context.params;
+  const video = await prisma.video.findUnique({
+    where: { id },
+    include: { assets: true, category: true },
+  });
+  if (!video) return NextResponse.json({ error: "Not found" }, { status: 404 });
+  return NextResponse.json({ video: serializeVideo(video) });
+}
+
+async function writeTemp(file: File, suffix: string) {
+  const ext = path.extname(file.name) || suffix;
+  const tmp = path.join(os.tmpdir(), "masalacorn", `${Date.now()}-${Math.random().toString(16).slice(2)}${ext}`);
+  await fs.mkdir(path.dirname(tmp), { recursive: true });
+  await fs.writeFile(tmp, Buffer.from(await file.arrayBuffer()));
+  return tmp;
+}
 
 export async function PATCH(
   request: NextRequest,
@@ -18,44 +95,47 @@ export async function PATCH(
   const dbError = requireDatabase();
   if (dbError) return dbError;
   const { id } = await context.params;
-  const video = await prisma.video.findUnique({ where: { id } });
+  const video = await prisma.video.findUnique({
+    where: { id },
+    include: { assets: true },
+  });
   if (!video) return NextResponse.json({ error: "Not found" }, { status: 404 });
 
   const contentType = request.headers.get("content-type") || "";
   if (contentType.includes("multipart/form-data")) {
     const form = await request.formData();
     const action = String(form.get("action") || "update");
-    if (action === "replace-video") {
-      const file = form.get("video") as File | null;
-      if (!file) return NextResponse.json({ error: "Video required" }, { status: 400 });
-      const tmp = path.join(process.cwd(), "storage", "tmp", `${video.publicId}-replace.mp4`);
-      await fs.mkdir(path.dirname(tmp), { recursive: true });
-      await fs.writeFile(tmp, Buffer.from(await file.arrayBuffer()));
-      const key = `videos/${video.publicId}/original.mp4`;
-      await storage().putObject({
-        key,
-        bucket: "private",
-        body: await fs.readFile(tmp),
-        mimeType: file.type || "video/mp4",
-      });
-      await prisma.videoAsset.deleteMany({ where: { videoId: id, kind: "ORIGINAL" } });
-      await prisma.videoAsset.create({
-        data: {
-          videoId: id,
-          kind: "ORIGINAL",
-          storageKey: key,
-          bucket: "private",
-          mimeType: "video/mp4",
-          sizeBytes: file.size,
-        },
-      });
-      startBackgroundProcessing(id, { sourcePath: tmp });
-      return NextResponse.json({ ok: true });
+    if (action === "retry-processing") {
+      startBackgroundProcessing(id, { generatePreviewFromOriginal: true });
+      return NextResponse.json({ ok: true, processingStatus: "PROCESSING" });
     }
-    if (action === "replace-thumbnail") {
-      const file = form.get("thumbnail") as File | null;
-      if (!file) return NextResponse.json({ error: "Image required" }, { status: 400 });
-      const key = `videos/${video.publicId}/thumbnail.jpg`;
+    if (action === "replace-video" || action === "replace-thumbnail") {
+      const file = form.get(action === "replace-video" ? "video" : "thumbnail") as File | null;
+      if (!file) return NextResponse.json({ error: "File required" }, { status: 400 });
+      if (action === "replace-video") {
+        const tmp = await writeTemp(file, ".mp4");
+        const key = `videos/${video.publicId}/original-${Date.now()}${path.extname(file.name) || ".mp4"}`;
+        await storage().putObject({
+          key,
+          bucket: "private",
+          body: await fs.readFile(tmp),
+          mimeType: file.type || "video/mp4",
+        });
+        await prisma.videoAsset.deleteMany({ where: { videoId: id, kind: "ORIGINAL" } });
+        await prisma.videoAsset.create({
+          data: {
+            videoId: id,
+            kind: "ORIGINAL",
+            storageKey: key,
+            bucket: "private",
+            mimeType: file.type || "video/mp4",
+            sizeBytes: file.size,
+          },
+        });
+        startBackgroundProcessing(id, { sourcePath: tmp, generatePreviewFromOriginal: true });
+        return NextResponse.json({ ok: true });
+      }
+      const key = `videos/${video.publicId}/thumbnail-${Date.now()}.jpg`;
       const body = Buffer.from(await file.arrayBuffer());
       await storage().putObject({ key, bucket: "public", body, mimeType: file.type || "image/jpeg" });
       await prisma.videoAsset.deleteMany({ where: { videoId: id, kind: "THUMBNAIL" } });
@@ -71,9 +151,119 @@ export async function PATCH(
       });
       return NextResponse.json({ ok: true });
     }
+
+    const data: Record<string, unknown> = {};
+    const title = form.get("title");
+    const description = form.get("description");
+    const priceRupees = form.get("priceRupees");
+    const previewStartSec = form.get("previewStartSec");
+    const previewDurationSec = form.get("previewDurationSec");
+    const categoryId = form.get("categoryId");
+    const status = form.get("status");
+    if (typeof title === "string" && title.trim()) data.title = title.trim();
+    if (typeof description === "string") data.description = description;
+    if (priceRupees != null && String(priceRupees) !== "") {
+      data.pricePaise = rupeesToPaise(Number(priceRupees));
+    }
+    if (previewStartSec != null && String(previewStartSec) !== "") {
+      data.previewStartSec = Number(previewStartSec);
+    }
+    if (previewDurationSec != null && String(previewDurationSec) !== "") {
+      data.previewDurationSec = Number(previewDurationSec);
+    }
+    if (form.has("allowDownload")) data.allowDownload = form.get("allowDownload") === "true" || form.get("allowDownload") === "on";
+    if (form.has("showOnHomepage")) data.showOnHomepage = form.get("showOnHomepage") === "true" || form.get("showOnHomepage") === "on";
+    if (form.has("featured")) data.featured = form.get("featured") === "true" || form.get("featured") === "on";
+    if (form.has("showRelated")) data.showRelated = form.get("showRelated") === "true" || form.get("showRelated") === "on";
+    if (typeof categoryId === "string") data.categoryId = categoryId || null;
+    if (typeof status === "string" && status) {
+      data.status = status;
+      if (status === "PUBLISHED") data.publishedAt = video.publishedAt || new Date();
+    }
+
+    const videoFile = form.get("video") as File | null;
+    const previewFile = form.get("previewFile") as File | null;
+    const thumbFile = form.get("thumbnail") as File | null;
+    let sourcePath: string | undefined;
+    let previewSourcePath: string | undefined;
+    let thumbnailSourcePath: string | undefined;
+    let replaceOriginal = false;
+
+    if (videoFile && videoFile.size > 0) {
+      if (videoFile.type && !ALLOWED_VIDEO_TYPES.has(videoFile.type) && !videoFile.name.match(/\.(mp4|webm|mov|mkv)$/i)) {
+        return NextResponse.json({ error: "Unsupported video type." }, { status: 400 });
+      }
+      sourcePath = await writeTemp(videoFile, ".mp4");
+      const key = `videos/${video.publicId}/original-${Date.now()}${path.extname(videoFile.name) || ".mp4"}`;
+      await storage().putObject({
+        key,
+        bucket: "private",
+        body: await fs.readFile(sourcePath),
+        mimeType: videoFile.type || "video/mp4",
+      });
+      await prisma.videoAsset.deleteMany({ where: { videoId: id, kind: "ORIGINAL" } });
+      await prisma.videoAsset.create({
+        data: {
+          videoId: id,
+          kind: "ORIGINAL",
+          storageKey: key,
+          bucket: "private",
+          mimeType: videoFile.type || "video/mp4",
+          sizeBytes: videoFile.size,
+        },
+      });
+      replaceOriginal = true;
+    }
+
+    if (previewFile && previewFile.size > 0) {
+      previewSourcePath = await writeTemp(previewFile, ".mp4");
+    }
+
+    if (thumbFile && thumbFile.size > 0) {
+      if (thumbFile.type && !ALLOWED_IMAGE_TYPES.has(thumbFile.type)) {
+        return NextResponse.json({ error: "Invalid thumbnail image." }, { status: 400 });
+      }
+      thumbnailSourcePath = await writeTemp(thumbFile, ".jpg");
+    }
+
+    const previewChanged =
+      (data.previewStartSec != null && Number(data.previewStartSec) !== video.previewStartSec) ||
+      (data.previewDurationSec != null && Number(data.previewDurationSec) !== video.previewDurationSec);
+
+    const updated = await prisma.video.update({
+      where: { id },
+      data,
+      include: { assets: true },
+    });
+
+    const shouldProcess =
+      replaceOriginal || Boolean(previewSourcePath) || previewChanged || Boolean(thumbnailSourcePath);
+    if (shouldProcess) {
+      startBackgroundProcessing(id, {
+        sourcePath,
+        previewSourcePath,
+        thumbnailSourcePath,
+        generatePreviewFromOriginal: Boolean(previewSourcePath) ? false : replaceOriginal || previewChanged,
+        generateThumbnailFromOriginal: Boolean(thumbnailSourcePath) ? false : replaceOriginal,
+      });
+    }
+
+    await writeAudit({
+      adminId: auth.session!.sub,
+      action: "VIDEO_UPDATE",
+      entityType: "Video",
+      entityId: id,
+      metadata: { publicId: video.publicId },
+    });
+    return NextResponse.json({ video: serializeVideo(updated), publicId: video.publicId });
   }
 
   const body = await request.json().catch(() => ({}));
+  if (body.action === "retry-processing") {
+    startBackgroundProcessing(id, { generatePreviewFromOriginal: true });
+    return NextResponse.json({ ok: true, processingStatus: "PROCESSING" });
+  }
+
   const data: Record<string, unknown> = {};
   if (body.title) data.title = body.title;
   if (body.description != null) data.description = body.description;
@@ -83,12 +273,17 @@ export async function PATCH(
   if (body.allowDownload != null) data.allowDownload = Boolean(body.allowDownload);
   if (body.showOnHomepage != null) data.showOnHomepage = Boolean(body.showOnHomepage);
   if (body.featured != null) data.featured = Boolean(body.featured);
+  if (body.showRelated != null) data.showRelated = Boolean(body.showRelated);
+  if (body.categoryId !== undefined) data.categoryId = body.categoryId || null;
   if (body.status) {
     data.status = body.status;
-    if (body.status === "PUBLISHED") data.publishedAt = new Date();
+    if (body.status === "PUBLISHED") data.publishedAt = video.publishedAt || new Date();
   }
-  const updated = await prisma.video.update({ where: { id }, data });
-  if (body.regeneratePreview) {
+  const previewChanged =
+    (data.previewStartSec != null && Number(data.previewStartSec) !== video.previewStartSec) ||
+    (data.previewDurationSec != null && Number(data.previewDurationSec) !== video.previewDurationSec);
+  const updated = await prisma.video.update({ where: { id }, data, include: { assets: true } });
+  if (body.regeneratePreview || previewChanged) {
     startBackgroundProcessing(id, { generatePreviewFromOriginal: true });
   }
   await writeAudit({
@@ -97,7 +292,7 @@ export async function PATCH(
     entityType: "Video",
     entityId: id,
   });
-  return NextResponse.json({ video: updated });
+  return NextResponse.json({ video: serializeVideo(updated) });
 }
 
 export async function DELETE(

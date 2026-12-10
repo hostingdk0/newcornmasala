@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -19,8 +19,15 @@ type Video = {
   allowDownload: boolean;
   showOnHomepage: boolean;
   featured: boolean;
+  showRelated: boolean;
   status: string;
   categoryId: string | null;
+  processingStatus: string;
+  processingLabel: string;
+  processingProgress: number;
+  processingError: string | null;
+  durationSec: number;
+  thumbnailUrl?: string | null;
 };
 
 export function EditVideoForm({
@@ -32,59 +39,97 @@ export function EditVideoForm({
 }) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState(video);
 
-  async function save(e: React.FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    const form = new FormData(e.currentTarget);
+  useEffect(() => {
+    if (status.processingStatus !== "PROCESSING" && status.processingStatus !== "PENDING") return;
+    const timer = setInterval(async () => {
+      const res = await fetch(`/api/admin/videos/${video.id}`);
+      if (!res.ok) return;
+      const data = await res.json();
+      if (data.video) {
+        setStatus((prev) => ({
+          ...prev,
+          processingStatus: data.video.processingStatus,
+          processingLabel: data.video.processingLabel,
+          processingProgress: data.video.processingProgress,
+          processingError: data.video.processingError,
+          durationSec: data.video.durationSec,
+          thumbnailUrl: data.video.thumbnailUrl,
+        }));
+        if (data.video.processingStatus !== "PROCESSING") {
+          router.refresh();
+        }
+      }
+    }, 2500);
+    return () => clearInterval(timer);
+  }, [status.processingStatus, video.id, router]);
+
+  async function save(form: HTMLFormElement, next: "save" | "view" | "unpublish") {
+    const data = new FormData(form);
+    data.set("allowDownload", (form.elements.namedItem("allowDownload") as HTMLInputElement).checked ? "true" : "false");
+    data.set("showOnHomepage", (form.elements.namedItem("showOnHomepage") as HTMLInputElement).checked ? "true" : "false");
+    data.set("featured", (form.elements.namedItem("featured") as HTMLInputElement).checked ? "true" : "false");
+    data.set("showRelated", (form.elements.namedItem("showRelated") as HTMLInputElement).checked ? "true" : "false");
+    if (next === "unpublish") data.set("status", "UNPUBLISHED");
     setBusy(true);
+    const res = await fetch(`/api/admin/videos/${video.id}`, { method: "PATCH", body: data });
+    setBusy(false);
+    if (!res.ok) {
+      const json = await res.json().catch(() => ({}));
+      toast.error(json.error || "Could not save");
+      return;
+    }
+    toast.success("Saved. Numeric short link is unchanged.");
+    if (next === "view") {
+      window.open(`/${video.publicId}`, "_blank");
+    }
+    router.refresh();
+  }
+
+  async function retry() {
     const res = await fetch(`/api/admin/videos/${video.id}`, {
       method: "PATCH",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        title: form.get("title"),
-        description: form.get("description"),
-        priceRupees: Number(form.get("priceRupees")),
-        previewStartSec: Number(form.get("previewStartSec")),
-        previewDurationSec: Number(form.get("previewDurationSec")),
-        allowDownload: form.get("allowDownload") === "on",
-        showOnHomepage: form.get("showOnHomepage") === "on",
-        featured: form.get("featured") === "on",
-        status: form.get("status"),
-        regeneratePreview: form.get("regeneratePreview") === "on",
-      }),
+      body: JSON.stringify({ action: "retry-processing" }),
     });
-    setBusy(false);
-    if (!res.ok) toast.error("Could not save");
+    if (!res.ok) toast.error("Retry failed");
     else {
-      toast.success("Saved");
-      router.refresh();
+      setStatus((prev) => ({ ...prev, processingStatus: "PROCESSING", processingLabel: "Processing" }));
+      toast.success("Processing restarted");
     }
-  }
-
-  async function replace(kind: "video" | "thumbnail", file: File) {
-    const data = new FormData();
-    data.set("action", kind === "video" ? "replace-video" : "replace-thumbnail");
-    data.set(kind === "video" ? "video" : "thumbnail", file);
-    const res = await fetch(`/api/admin/videos/${video.id}`, { method: "PATCH", body: data });
-    if (!res.ok) toast.error("Replace failed");
-    else toast.success(kind === "video" ? "Video replaced. Processing started." : "Thumbnail replaced.");
   }
 
   const url = typeof window !== "undefined" ? `${window.location.origin}/${video.publicId}` : `/${video.publicId}`;
 
   return (
     <div className="space-y-8">
-      <div className="flex flex-wrap gap-2">
-        <Button type="button" variant="secondary" onClick={() => navigator.clipboard.writeText(url)}>
-          Copy Link
-        </Button>
-        <Button asChild>
-          <a href={`/${video.publicId}`} target="_blank" rel="noreferrer">
-            Open Link
-          </a>
-        </Button>
+      <div className="rounded-xl border border-border bg-card p-4 text-sm">
+        <p>
+          Public URL: <span className="font-medium text-foreground">{url}</span>
+        </p>
+        <p className="mt-1 text-muted-foreground">
+          Processing: {status.processingLabel}
+          {status.processingStatus === "PROCESSING" ? ` ${status.processingProgress}%` : ""}
+          {status.durationSec ? ` · Duration ${status.durationSec}s` : ""}
+        </p>
+        {status.processingError ? (
+          <p className="mt-2 text-red-400">{status.processingError}</p>
+        ) : null}
+        {status.processingStatus === "FAILED" ? (
+          <Button type="button" className="mt-3" onClick={retry}>
+            Retry Processing
+          </Button>
+        ) : null}
       </div>
-      <form onSubmit={save} className="space-y-4">
+
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          save(e.currentTarget, "save");
+        }}
+        className="space-y-4"
+      >
         <div className="space-y-2">
           <Label>Title</Label>
           <Input name="title" defaultValue={video.title} required />
@@ -99,7 +144,7 @@ export function EditVideoForm({
             <Input name="priceRupees" type="number" min={1} defaultValue={video.priceRupees} />
           </div>
           <div className="space-y-2">
-            <Label>Preview start</Label>
+            <Label>Preview start timestamp</Label>
             <Input name="previewStartSec" type="number" min={0} defaultValue={video.previewStartSec} />
           </div>
           <div className="space-y-2">
@@ -108,7 +153,22 @@ export function EditVideoForm({
           </div>
         </div>
         <div className="space-y-2">
-          <Label>Status</Label>
+          <Label>Category</Label>
+          <select
+            name="categoryId"
+            defaultValue={video.categoryId || ""}
+            className="h-11 w-full rounded-lg border border-input bg-[#0c0c0e] px-3 text-sm"
+          >
+            <option value="">None</option>
+            {categories.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="space-y-2">
+          <Label>Publishing status</Label>
           <select
             name="status"
             defaultValue={video.status}
@@ -120,31 +180,63 @@ export function EditVideoForm({
             <option value="ARCHIVED">Archived</option>
           </select>
         </div>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <div className="space-y-2">
+            <Label>Replace original video file</Label>
+            <Input name="video" type="file" accept="video/mp4,video/webm,video/quicktime" />
+          </div>
+          <div className="space-y-2">
+            <Label>Replace separate preview file</Label>
+            <Input name="previewFile" type="file" accept="video/mp4,video/webm" />
+          </div>
+          <div className="space-y-2 sm:col-span-2">
+            <Label>Replace thumbnail</Label>
+            <Input name="thumbnail" type="file" accept="image/jpeg,image/png,image/webp" />
+          </div>
+        </div>
         <label className="flex items-center gap-2 text-sm">
-          <input type="checkbox" name="allowDownload" defaultChecked={video.allowDownload} /> Allow download
+          <input type="checkbox" name="allowDownload" defaultChecked={video.allowDownload} /> Download availability
         </label>
         <label className="flex items-center gap-2 text-sm">
-          <input type="checkbox" name="showOnHomepage" defaultChecked={video.showOnHomepage} /> Show on homepage
+          <input type="checkbox" name="showOnHomepage" defaultChecked={video.showOnHomepage} /> Homepage visibility
+        </label>
+        <label className="flex items-center gap-2 text-sm">
+          <input type="checkbox" name="showRelated" defaultChecked={video.showRelated} /> Related video visibility
         </label>
         <label className="flex items-center gap-2 text-sm">
           <input type="checkbox" name="featured" defaultChecked={video.featured} /> Featured
         </label>
-        <label className="flex items-center gap-2 text-sm">
-          <input type="checkbox" name="regeneratePreview" /> Regenerate preview from original
-        </label>
-        <Button disabled={busy}>{busy ? "Saving..." : "Save changes"}</Button>
+        <div className="flex flex-wrap gap-2 pt-2">
+          <Button type="submit" disabled={busy}>
+            {busy ? "Saving..." : "Save Changes"}
+          </Button>
+          <Button
+            type="button"
+            variant="secondary"
+            disabled={busy}
+            onClick={(e) => {
+              const form = e.currentTarget.closest("form");
+              if (form) save(form, "view");
+            }}
+          >
+            Save and View Video
+          </Button>
+          <Button type="button" variant="outline" onClick={() => router.push("/admin/videos")}>
+            Cancel
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            disabled={busy}
+            onClick={(e) => {
+              const form = (e.currentTarget.form || e.currentTarget.closest("form")) as HTMLFormElement | null;
+              if (form) save(form, "unpublish");
+            }}
+          >
+            Unpublish Video
+          </Button>
+        </div>
       </form>
-      <div className="grid gap-4 sm:grid-cols-2">
-        <div className="space-y-2">
-          <Label>Replace video</Label>
-          <Input type="file" accept="video/*" onChange={(e) => e.target.files?.[0] && replace("video", e.target.files[0])} />
-        </div>
-        <div className="space-y-2">
-          <Label>Replace thumbnail</Label>
-          <Input type="file" accept="image/*" onChange={(e) => e.target.files?.[0] && replace("thumbnail", e.target.files[0])} />
-        </div>
-      </div>
-      {categories.length ? <p className="text-xs text-muted-foreground">{categories.length} categories available.</p> : null}
     </div>
   );
 }

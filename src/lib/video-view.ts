@@ -2,7 +2,7 @@ import { signedMediaPath } from "@/lib/storage";
 import type { AssetKind, VideoAsset } from "@prisma/client";
 
 export function assetUrl(
-  assets: VideoAsset[],
+  assets: Array<Pick<VideoAsset, "kind" | "storageKey" | "bucket">>,
   kind: AssetKind,
   ttl?: number,
 ) {

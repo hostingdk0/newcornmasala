@@ -8,6 +8,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { formatInrFromPaise } from "@/lib/utils";
+import { processingLabel } from "@/lib/processing-label";
 import { toast } from "sonner";
 
 export type AdminVideoRow = {
@@ -91,15 +92,15 @@ export function VideoTable({ videos }: { videos: AdminVideoRow[] }) {
               <Badge variant={v.status === "PUBLISHED" ? "success" : "secondary"}>{v.status}</Badge>
             </TableCell>
             <TableCell>
-              <Badge variant={v.processingStatus === "READY" ? "success" : "warning"}>
-                {v.processingStatus}
+              <Badge variant={v.processingStatus === "READY" ? "success" : v.processingStatus === "FAILED" ? "destructive" : "warning"}>
+                {processingLabel(v.processingStatus)}
                 {v.processingStatus === "PROCESSING" ? ` ${v.processingProgress}%` : ""}
               </Badge>
             </TableCell>
             <TableCell>{new Date(v.createdAt).toLocaleDateString("en-IN")}</TableCell>
             <TableCell>
               <div className="flex flex-wrap gap-1">
-                <Button size="sm" variant="outline" asChild>
+                <Button size="sm" asChild>
                   <Link href={`/admin/videos/${v.id}`}>Edit</Link>
                 </Button>
                 <Button
@@ -117,6 +118,16 @@ export function VideoTable({ videos }: { videos: AdminVideoRow[] }) {
                     <ExternalLink />
                   </a>
                 </Button>
+                {v.processingStatus === "FAILED" ? (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    disabled={busyId === v.id}
+                    onClick={() => act(v.id, { action: "retry-processing" })}
+                  >
+                    Retry Processing
+                  </Button>
+                ) : null}
                 {v.status === "PUBLISHED" ? (
                   <Button size="sm" variant="ghost" disabled={busyId === v.id} onClick={() => act(v.id, { status: "UNPUBLISHED" })}>
                     Unpublish

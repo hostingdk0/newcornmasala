@@ -8,7 +8,7 @@ import { parsePublicId } from "@/lib/short-id";
 import { getPublishedVideo, hasEntitlement } from "@/lib/access";
 import { getSettings } from "@/lib/settings";
 import { assetUrl, toCard } from "@/lib/video-view";
-import { getOrCreateVisitorId } from "@/lib/session";
+import { getCustomerSession, getOrCreateVisitorId } from "@/lib/session";
 import { trackEvent } from "@/lib/analytics";
 import { appUrl } from "@/lib/utils";
 import { prisma } from "@/lib/db";
@@ -57,9 +57,12 @@ export default async function VideoPublicPage({
   const publicId = parsePublicId(raw);
   if (!publicId) notFound();
   const video = await getPublishedVideo(publicId);
-  if (!video || video.processingStatus !== "READY") notFound();
+  if (!video) notFound();
+  const hasPreview = video.assets.some((asset) => asset.kind === "PREVIEW");
+  if (!hasPreview && video.processingStatus === "FAILED") notFound();
 
   const settings = await getSettings();
+  const customer = await getCustomerSession();
   const unlocked = await hasEntitlement(video.id);
   const visitorId = await getOrCreateVisitorId();
   await trackEvent({
@@ -84,7 +87,7 @@ export default async function VideoPublicPage({
     qualityLabel: string | null;
   }> = [];
 
-  if (settings.showRelatedVideos) {
+  if (settings.showRelatedVideos && video.showRelated) {
     const assigned = video.relatedFrom
       .map((rel) => rel.to)
       .filter((v) => v.status === "PUBLISHED" && v.processingStatus === "READY");
@@ -112,7 +115,7 @@ export default async function VideoPublicPage({
 
   return (
     <div className="flex min-h-full flex-col overflow-x-hidden bg-[#09090B] text-[#F4F4F5]">
-      <VideoPageHeader websiteName={settings.websiteName} />
+      <VideoPageHeader websiteName={settings.websiteName} loggedIn={Boolean(customer)} />
       <main className="w-full flex-1">
         <div className="mx-auto w-full max-w-[760px] px-4 pt-2 pb-2">
           <VideoPageClient
@@ -134,6 +137,12 @@ export default async function VideoPublicPage({
             qualityLabel={qualityLabel}
             secureCheckout={secureCheckout}
             purchased={purchased}
+            loggedIn={Boolean(customer)}
+            processing={
+              video.processingStatus === "PROCESSING" ||
+              video.processingStatus === "PENDING" ||
+              video.processingStatus === "UPLOADING"
+            }
           />
         </div>
         {settings.showRelatedVideos && related.length > 0 ? (

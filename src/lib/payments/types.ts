@@ -3,7 +3,8 @@ export type CreatePaymentInput = {
   orderReference: string;
   amountPaise: number;
   currency: string;
-  customerEmail: string;
+  customerEmail?: string;
+  customerUsername?: string;
   videoTitle: string;
   publicId: number;
   returnUrl: string;

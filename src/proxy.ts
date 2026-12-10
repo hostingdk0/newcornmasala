@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { ADMIN_COOKIE, VISITOR_COOKIE } from "@/lib/session";
+import { ADMIN_COOKIE, CUSTOMER_COOKIE, VISITOR_COOKIE } from "@/lib/session";
 
 export function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
@@ -12,6 +12,21 @@ export function proxy(request: NextRequest) {
       path: "/",
       maxAge: 60 * 60 * 24 * 365,
     });
+  }
+
+  const publicAccount =
+    pathname === "/account/login" || pathname === "/account/recover";
+  if (pathname.startsWith("/account") && !publicAccount) {
+    if (!request.cookies.get(CUSTOMER_COOKIE)?.value) {
+      const url = request.nextUrl.clone();
+      url.pathname = "/account/login";
+      url.searchParams.set("next", pathname);
+      const redirect = NextResponse.redirect(url);
+      response.cookies.getAll().forEach((cookie) => {
+        redirect.cookies.set(cookie);
+      });
+      return redirect;
+    }
   }
 
   if (pathname.startsWith("/admin") && pathname !== "/admin/login") {

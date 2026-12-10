@@ -55,7 +55,10 @@ model AdminUser {
 
 model Customer {
   id                   String                 @id @default(cuid())
-  email                String                 @unique
+  username             String                 @unique
+  email                String?                @unique
+  passwordHash         String
+  recoveryCodesHash    String?
   recoveryTokenHash    String?
   recoveryTokenExpires DateTime?
   createdAt            DateTime               @default(now())
@@ -95,6 +98,7 @@ model Video {
   allowDownload      Boolean                @default(true)
   showOnHomepage     Boolean                @default(true)
   featured           Boolean                @default(false)
+  showRelated        Boolean                @default(true)
   status             VideoStatus            @default(DRAFT)
   processingStatus   ProcessingStatus       @default(PENDING)
   processingProgress Int                    @default(0)
