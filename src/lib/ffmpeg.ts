@@ -23,6 +23,15 @@ function run(bin: string, args: string[]): Promise<{ stdout: string; stderr: str
   });
 }
 
+export async function hasFfmpeg(): Promise<boolean> {
+  try {
+    await run(getEnv().ffmpegPath, ["-version"]);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export async function probeDuration(inputPath: string): Promise<number> {
   const { stdout } = await run(getEnv().ffprobePath, [
     "-v",

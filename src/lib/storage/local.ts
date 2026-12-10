@@ -6,7 +6,7 @@ import { getEnv } from "@/lib/env";
 import type { StorageDriver } from "@/lib/storage";
 
 function rootDir() {
-  return path.resolve(/* turbopackIgnore: true */ process.cwd(), "storage");
+  return path.resolve(/* turbopackIgnore: true */ getEnv().storageLocalDir);
 }
 
 function objectPath(bucket: "private" | "public", key: string) {

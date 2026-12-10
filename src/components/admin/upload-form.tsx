@@ -44,21 +44,26 @@ export function UploadForm({
         }
       };
       xhr.onload = () => {
+        let json: { error?: string; publicId?: number; url?: string } | null = null;
         try {
-          const json = JSON.parse(xhr.responseText);
-          if (xhr.status >= 200 && xhr.status < 300) {
-            setResult({ publicId: json.publicId, url: json.url });
-            setProgress(100);
-            toast.success(`Published as ${json.url}`);
-            resolve();
-          } else {
-            reject(new Error(json.error || "Upload failed"));
-          }
+          json = JSON.parse(xhr.responseText);
         } catch {
-          reject(new Error("Upload failed"));
+          json = null;
         }
+        if (xhr.status >= 200 && xhr.status < 300 && json?.publicId && json.url) {
+          setResult({ publicId: json.publicId, url: json.url });
+          setProgress(100);
+          toast.success(`Published as ${json.url}`);
+          resolve();
+          return;
+        }
+        const message =
+          json?.error ||
+          (xhr.responseText || "").replace(/<[^>]+>/g, " ").trim().slice(0, 180) ||
+          `Upload failed (${xhr.status || "network"})`;
+        reject(new Error(message));
       };
-      xhr.onerror = () => reject(new Error("Network error"));
+      xhr.onerror = () => reject(new Error("Network error. The file may be too large for this server."));
       xhr.send(data);
     }).catch((error) => {
       toast.error(error.message);

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import fs from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import { prisma } from "@/lib/db";
 import { requireAdminApi, requireDatabase } from "@/lib/admin-api";
@@ -8,9 +9,12 @@ import { allocatePublicId, bindPublicId } from "@/lib/short-id";
 import { storage } from "@/lib/storage";
 import { getSettings } from "@/lib/settings";
 import { startBackgroundProcessing } from "@/lib/video-process";
+import { hasFfmpeg } from "@/lib/ffmpeg";
 import { writeAudit } from "@/lib/audit";
 import { getEnv } from "@/lib/env";
 import { rupeesToPaise } from "@/lib/utils";
+
+export const maxDuration = 300;
 
 export async function GET(request: NextRequest) {
   const auth = await requireAdminApi();
@@ -47,6 +51,7 @@ export async function POST(request: NextRequest) {
   const dbError = requireDatabase();
   if (dbError) return dbError;
 
+  try {
   const form = await request.formData();
   const parsed = videoFormSchema.safeParse({
     title: form.get("title"),
@@ -94,11 +99,12 @@ export async function POST(request: NextRequest) {
   }
 
   const settings = await getSettings();
+  const canTranscode = await hasFfmpeg();
   const publicId = await allocatePublicId(
     parsed.data.customPublicId ? Number(parsed.data.customPublicId) : null,
   );
   const ext = path.extname(videoFile.name) || ".mp4";
-  const tmpDir = path.join(process.cwd(), "storage", "tmp");
+  const tmpDir = path.join(os.tmpdir(), "masalacorn");
   await fs.mkdir(tmpDir, { recursive: true });
   const sourcePath = path.join(tmpDir, `${publicId}-orig${ext}`);
   await fs.writeFile(sourcePath, Buffer.from(await videoFile.arrayBuffer()));
@@ -138,8 +144,8 @@ export async function POST(request: NextRequest) {
       status: parsed.data.status,
       publishedAt: parsed.data.status === "PUBLISHED" ? new Date() : null,
       rightsConfirmed: true,
-      processingStatus: "PROCESSING",
-      processingProgress: 5,
+      processingStatus: canTranscode ? "PROCESSING" : "READY",
+      processingProgress: canTranscode ? 5 : 100,
       categoryId: parsed.data.categoryId || null,
       assets: {
         create: {
@@ -174,4 +180,9 @@ export async function POST(request: NextRequest) {
     publicId: video.publicId,
     url: `/${video.publicId}`,
   });
+  } catch (error) {
+    console.error("Video upload failed", error);
+    const message = error instanceof Error ? error.message : "Upload failed";
+    return NextResponse.json({ error: message }, { status: 500 });
+  }
 }

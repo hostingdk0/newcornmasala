@@ -4,6 +4,7 @@ import { prisma } from "@/lib/db";
 import {
   generatePreview,
   generateThumbnail,
+  hasFfmpeg,
   probeDuration,
   removeTemp,
 } from "@/lib/ffmpeg";
@@ -31,6 +32,63 @@ export async function processVideoAssets(videoId: string, options?: {
     const original = video.assets.find((a) => a.kind === "ORIGINAL");
     let sourcePath = options?.sourcePath;
     let tempOriginal = false;
+    const canTranscode = await hasFfmpeg();
+
+    if (!canTranscode) {
+      if (options?.thumbnailSourcePath) {
+        const thumbBuf = await fs.promises.readFile(options.thumbnailSourcePath);
+        const thumbKey = `videos/${video.publicId}/thumbnail.jpg`;
+        await storage().putObject({
+          key: thumbKey,
+          bucket: "public",
+          body: thumbBuf,
+          mimeType: "image/jpeg",
+        });
+        await prisma.videoAsset.deleteMany({ where: { videoId, kind: "THUMBNAIL" } });
+        await prisma.videoAsset.create({
+          data: {
+            videoId,
+            kind: "THUMBNAIL",
+            storageKey: thumbKey,
+            bucket: "public",
+            mimeType: "image/jpeg",
+            sizeBytes: thumbBuf.length,
+          },
+        });
+        await removeTemp(options.thumbnailSourcePath);
+      }
+      if (options?.previewSourcePath) {
+        const previewBuf = await fs.promises.readFile(options.previewSourcePath);
+        const previewKey = `videos/${video.publicId}/preview.mp4`;
+        await storage().putObject({
+          key: previewKey,
+          bucket: "public",
+          body: previewBuf,
+          mimeType: "video/mp4",
+        });
+        await prisma.videoAsset.deleteMany({ where: { videoId, kind: "PREVIEW" } });
+        await prisma.videoAsset.create({
+          data: {
+            videoId,
+            kind: "PREVIEW",
+            storageKey: previewKey,
+            bucket: "public",
+            mimeType: "video/mp4",
+            sizeBytes: previewBuf.length,
+          },
+        });
+        await removeTemp(options.previewSourcePath);
+      }
+      await prisma.video.update({
+        where: { id: videoId },
+        data: {
+          processingStatus: "READY",
+          processingProgress: 100,
+          processingError: null,
+        },
+      });
+      return;
+    }
 
     if (!sourcePath && original) {
       const obj = await storage().getObjectBuffer({
