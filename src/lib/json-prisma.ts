@@ -183,6 +183,8 @@ function serialize(store: Store) {
 }
 
 let queue: Promise<unknown> = Promise.resolve();
+let cached: Store | null = null;
+
 function locked<T>(fn: () => Promise<T>): Promise<T> {
   const next = queue.then(fn, fn);
   queue = next.then(
@@ -193,21 +195,28 @@ function locked<T>(fn: () => Promise<T>): Promise<T> {
 }
 
 async function loadStore(): Promise<Store> {
+  if (cached) return cached;
   const { data, error } = await supabaseAdmin().storage.from(STATE_BUCKET).download(STATE_KEY);
-  if (error || !data) return emptyStore();
+  if (error || !data) {
+    cached = emptyStore();
+    return cached;
+  }
   try {
     const parsed = JSON.parse(await data.text()) as Store;
     const base = emptyStore();
     for (const key of Object.keys(base) as TableName[]) {
       base[key] = Array.isArray(parsed[key]) ? parsed[key] : base[key];
     }
-    return revive(base) as Store;
+    cached = revive(base) as Store;
+    return cached;
   } catch {
-    return emptyStore();
+    cached = emptyStore();
+    return cached;
   }
 }
 
 async function saveStore(store: Store) {
+  cached = store;
   const { error } = await supabaseAdmin()
     .storage.from(STATE_BUCKET)
     .upload(STATE_KEY, serialize(store), {

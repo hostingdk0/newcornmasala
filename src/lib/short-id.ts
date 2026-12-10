@@ -55,9 +55,10 @@ export async function allocatePublicId(preferred?: number | null): Promise<numbe
 }
 
 export async function bindPublicId(publicId: number, videoId: string) {
-  await prisma.shortIdLedger.update({
+  await prisma.shortIdLedger.upsert({
     where: { publicId },
-    data: { videoId },
+    update: { videoId },
+    create: { publicId, videoId },
   });
 }
 
