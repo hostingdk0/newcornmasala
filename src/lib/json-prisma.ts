@@ -573,11 +573,11 @@ export function createJsonPrisma(): PrismaClient {
     for (const model of models) {
       next[model] = delegate(model, storeRef);
     }
-    return next as PrismaClient;
+    return next as unknown as PrismaClient;
   }
 
   for (const model of models) {
     client[model] = delegate(model);
   }
-  return client as PrismaClient;
+  return client as unknown as PrismaClient;
 }
