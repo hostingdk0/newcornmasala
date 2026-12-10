@@ -1,0 +1,33 @@
+import { headers } from "next/headers";
+import { createHash } from "node:crypto";
+import { Prisma } from "@prisma/client";
+import { prisma } from "@/lib/db";
+import { clientIp } from "@/lib/rate-limit";
+
+export async function writeAudit(input: {
+  adminId?: string | null;
+  action: string;
+  entityType?: string;
+  entityId?: string;
+  metadata?: Record<string, unknown>;
+}) {
+  let ipHash: string | undefined;
+  try {
+    const h = await headers();
+    const ip = clientIp(h);
+    ipHash = createHash("sha256").update(ip).digest("hex").slice(0, 32);
+  } catch {
+    ipHash = undefined;
+  }
+
+  await prisma.auditLog.create({
+    data: {
+      adminId: input.adminId ?? null,
+      action: input.action,
+      entityType: input.entityType,
+      entityId: input.entityId,
+      metadata: (input.metadata as Prisma.InputJsonValue | undefined) ?? undefined,
+      ipHash,
+    },
+  });
+}

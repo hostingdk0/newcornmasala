@@ -1,0 +1,142 @@
+"use client";
+
+import { useState } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { Copy, ExternalLink } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { formatInrFromPaise } from "@/lib/utils";
+import { toast } from "sonner";
+
+export type AdminVideoRow = {
+  id: string;
+  publicId: number;
+  title: string;
+  pricePaise: number;
+  previewDurationSec: number;
+  status: string;
+  processingStatus: string;
+  processingProgress: number;
+  createdAt: string;
+  thumbnailUrl?: string | null;
+  views: number;
+  purchases: number;
+  revenuePaise: number;
+};
+
+export function VideoTable({ videos }: { videos: AdminVideoRow[] }) {
+  const router = useRouter();
+  const [busyId, setBusyId] = useState<string | null>(null);
+
+  async function act(id: string, body: Record<string, unknown>) {
+    setBusyId(id);
+    const res = await fetch(`/api/admin/videos/${id}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    if (!res.ok) toast.error("Action failed");
+    else router.refresh();
+    setBusyId(null);
+  }
+
+  async function remove(id: string, publicId: number) {
+    if (!confirm(`Delete video ${publicId}? The numeric ID will never be reused.`)) return;
+    setBusyId(id);
+    const res = await fetch(`/api/admin/videos/${id}`, { method: "DELETE" });
+    if (!res.ok) toast.error("Delete failed");
+    else router.refresh();
+    setBusyId(null);
+  }
+
+  return (
+    <Table>
+      <TableHeader>
+        <TableRow>
+          <TableHead>Thumb</TableHead>
+          <TableHead>ID</TableHead>
+          <TableHead>Title</TableHead>
+          <TableHead>Price</TableHead>
+          <TableHead>Preview</TableHead>
+          <TableHead>Views</TableHead>
+          <TableHead>Purchases</TableHead>
+          <TableHead>Revenue</TableHead>
+          <TableHead>Status</TableHead>
+          <TableHead>Processing</TableHead>
+          <TableHead>Created</TableHead>
+          <TableHead>Actions</TableHead>
+        </TableRow>
+      </TableHeader>
+      <TableBody>
+        {videos.map((v) => (
+          <TableRow key={v.id}>
+            <TableCell>
+              {v.thumbnailUrl ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={v.thumbnailUrl} alt="" className="h-12 w-20 rounded object-cover" />
+              ) : (
+                <div className="h-12 w-20 rounded bg-secondary" />
+              )}
+            </TableCell>
+            <TableCell>{v.publicId}</TableCell>
+            <TableCell className="max-w-[180px] truncate">{v.title}</TableCell>
+            <TableCell>{formatInrFromPaise(v.pricePaise)}</TableCell>
+            <TableCell>{v.previewDurationSec}s</TableCell>
+            <TableCell>{v.views}</TableCell>
+            <TableCell>{v.purchases}</TableCell>
+            <TableCell>{formatInrFromPaise(v.revenuePaise)}</TableCell>
+            <TableCell>
+              <Badge variant={v.status === "PUBLISHED" ? "success" : "secondary"}>{v.status}</Badge>
+            </TableCell>
+            <TableCell>
+              <Badge variant={v.processingStatus === "READY" ? "success" : "warning"}>
+                {v.processingStatus}
+                {v.processingStatus === "PROCESSING" ? ` ${v.processingProgress}%` : ""}
+              </Badge>
+            </TableCell>
+            <TableCell>{new Date(v.createdAt).toLocaleDateString("en-IN")}</TableCell>
+            <TableCell>
+              <div className="flex flex-wrap gap-1">
+                <Button size="sm" variant="outline" asChild>
+                  <Link href={`/admin/videos/${v.id}`}>Edit</Link>
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => {
+                    navigator.clipboard.writeText(`${window.location.origin}/${v.publicId}`);
+                    toast.success("Link copied");
+                  }}
+                >
+                  <Copy />
+                </Button>
+                <Button size="sm" variant="ghost" asChild>
+                  <a href={`/${v.publicId}`} target="_blank" rel="noreferrer">
+                    <ExternalLink />
+                  </a>
+                </Button>
+                {v.status === "PUBLISHED" ? (
+                  <Button size="sm" variant="ghost" disabled={busyId === v.id} onClick={() => act(v.id, { status: "UNPUBLISHED" })}>
+                    Unpublish
+                  </Button>
+                ) : (
+                  <Button size="sm" variant="ghost" disabled={busyId === v.id} onClick={() => act(v.id, { status: "PUBLISHED" })}>
+                    Publish
+                  </Button>
+                )}
+                <Button size="sm" variant="ghost" disabled={busyId === v.id} onClick={() => act(v.id, { status: "ARCHIVED" })}>
+                  Archive
+                </Button>
+                <Button size="sm" variant="destructive" disabled={busyId === v.id} onClick={() => remove(v.id, v.publicId)}>
+                  Delete
+                </Button>
+              </div>
+            </TableCell>
+          </TableRow>
+        ))}
+      </TableBody>
+    </Table>
+  );
+}

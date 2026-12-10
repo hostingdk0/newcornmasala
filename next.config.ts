@@ -1,9 +1,21 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  /* config options here */
-  cacheComponents: true,
-  partialPrefetching: true,
+  images: {
+    remotePatterns: [
+      { protocol: "http", hostname: "localhost" },
+      { protocol: "http", hostname: "127.0.0.1" },
+      { protocol: "https", hostname: "masalacorn.com" },
+      { protocol: "https", hostname: "www.masalacorn.com" },
+    ],
+  },
+  serverExternalPackages: ["@prisma/client", "bcryptjs", "@prisma/adapter-pg", "pg"],
+  experimental: {
+    proxyClientMaxBodySize: "512mb",
+    serverActions: {
+      bodySizeLimit: "50mb",
+    },
+  },
   turbopack: {
     rules: {
       "*.css": {

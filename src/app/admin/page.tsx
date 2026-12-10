@@ -1,0 +1,100 @@
+import { requireAdmin } from "@/lib/auth";
+import { dashboardStats } from "@/lib/analytics";
+import { formatInrFromPaise } from "@/lib/utils";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
+
+export default async function AdminDashboardPage({
+  searchParams,
+}: PageProps<"/admin">) {
+  await requireAdmin();
+  const params = await searchParams;
+  const range = typeof params.range === "string" ? params.range : "30d";
+  const from =
+    range === "7d"
+      ? new Date(Date.now() - 7 * 86400000)
+      : range === "all"
+        ? undefined
+        : new Date(Date.now() - 30 * 86400000);
+  const stats = await dashboardStats(from, new Date());
+
+  const cards = [
+    ["Total videos", stats.totalVideos],
+    ["Published", stats.publishedVideos],
+    ["Visitors", stats.totalVisitors],
+    ["Preview plays", stats.previewPlays],
+    ["Purchases", stats.successfulPurchases],
+    ["Gross revenue", formatInrFromPaise(stats.grossRevenuePaise)],
+    ["Conversion", `${stats.conversionRate}%`],
+    ["Pending payments", stats.pendingPayments],
+  ] as const;
+
+  return (
+    <main className="space-y-8 p-4 md:p-8">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-semibold">Dashboard</h1>
+          <p className="text-sm text-muted-foreground">Performance across MasalaCorn.</p>
+        </div>
+        <div className="flex gap-2">
+          {["7d", "30d", "all"].map((item) => (
+            <a
+              key={item}
+              href={`/admin?range=${item}`}
+              className={`rounded-lg border px-3 py-2 text-sm ${range === item ? "border-primary text-primary" : "border-border text-muted-foreground"}`}
+            >
+              {item}
+            </a>
+          ))}
+        </div>
+      </div>
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        {cards.map(([label, value]) => (
+          <Card key={label}>
+            <CardHeader>
+              <CardTitle className="text-sm font-medium text-muted-foreground">{label}</CardTitle>
+            </CardHeader>
+            <CardContent className="text-2xl font-semibold">{value}</CardContent>
+          </Card>
+        ))}
+      </div>
+      <div className="grid gap-6 lg:grid-cols-2">
+        <Card>
+          <CardHeader>
+            <CardTitle>Recent transactions</CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            {stats.recentTransactions.map((p) => (
+              <div key={p.id} className="flex items-center justify-between gap-3 text-sm">
+                <div>
+                  <p className="font-medium">{p.order.video.title}</p>
+                  <p className="text-muted-foreground">{p.order.reference}</p>
+                </div>
+                <Badge variant={p.status === "SUCCESS" ? "success" : "warning"}>{p.status}</Badge>
+              </div>
+            ))}
+            {stats.recentTransactions.length === 0 && (
+              <p className="text-sm text-muted-foreground">No transactions yet.</p>
+            )}
+          </CardContent>
+        </Card>
+        <Card>
+          <CardHeader>
+            <CardTitle>Top videos</CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            {stats.topVideos.map((row) => (
+              <div key={row.video?.id} className="flex justify-between text-sm">
+                <span>{row.video?.title}</span>
+                <span className="text-muted-foreground">{row.purchases} purchases</span>
+              </div>
+            ))}
+            {stats.topVideos.length === 0 && (
+              <p className="text-sm text-muted-foreground">No purchases yet.</p>
+            )}
+          </CardContent>
+        </Card>
+      </div>
+    </main>
+  );
+}

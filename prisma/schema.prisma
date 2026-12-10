@@ -1,0 +1,269 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum VideoStatus {
+  DRAFT
+  PUBLISHED
+  UNPUBLISHED
+  ARCHIVED
+}
+
+enum ProcessingStatus {
+  PENDING
+  UPLOADING
+  PROCESSING
+  READY
+  FAILED
+}
+
+enum AssetKind {
+  ORIGINAL
+  PREVIEW
+  THUMBNAIL
+}
+
+enum PaymentStatus {
+  PENDING
+  SUCCESS
+  FAILED
+  REFUNDED
+}
+
+enum OrderStatus {
+  PENDING
+  PAID
+  FAILED
+  CANCELLED
+  REFUNDED
+}
+
+model AdminUser {
+  id           String     @id @default(cuid())
+  email        String     @unique
+  name         String
+  passwordHash String
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+  lastLoginAt  DateTime?
+  auditLogs    AuditLog[]
+}
+
+model Customer {
+  id                   String                 @id @default(cuid())
+  email                String                 @unique
+  recoveryTokenHash    String?
+  recoveryTokenExpires DateTime?
+  createdAt            DateTime               @default(now())
+  updatedAt            DateTime               @updatedAt
+  orders               Order[]
+  entitlements         PurchaseEntitlement[]
+}
+
+model Category {
+  id        String   @id @default(cuid())
+  slug      String   @unique
+  name      String
+  createdAt DateTime @default(now())
+  videos    Video[]
+}
+
+model AppSequence {
+  name  String @id
+  value Int
+}
+
+model ShortIdLedger {
+  publicId  Int      @id
+  videoId   String?  @unique
+  createdAt DateTime @default(now())
+}
+
+model Video {
+  id                 String                 @id @default(cuid())
+  publicId           Int                    @unique
+  title              String
+  description        String                 @default("")
+  pricePaise         Int
+  previewStartSec    Int                    @default(0)
+  previewDurationSec Int                    @default(5)
+  durationSec        Int                    @default(0)
+  allowDownload      Boolean                @default(true)
+  showOnHomepage     Boolean                @default(true)
+  featured           Boolean                @default(false)
+  status             VideoStatus            @default(DRAFT)
+  processingStatus   ProcessingStatus       @default(PENDING)
+  processingProgress Int                    @default(0)
+  processingError    String?
+  rightsConfirmed    Boolean                @default(false)
+  categoryId         String?
+  category           Category?              @relation(fields: [categoryId], references: [id])
+  createdAt          DateTime               @default(now())
+  updatedAt          DateTime               @updatedAt
+  publishedAt        DateTime?
+  assets             VideoAsset[]
+  orders             Order[]
+  entitlements       PurchaseEntitlement[]
+  analytics          VideoAnalytics[]
+  relatedFrom        VideoRelation[]        @relation("RelatedFrom")
+  relatedTo          VideoRelation[]        @relation("RelatedTo")
+
+  @@index([status, showOnHomepage])
+  @@index([processingStatus])
+  @@index([featured])
+}
+
+model VideoRelation {
+  id     String @id @default(cuid())
+  fromId String
+  toId   String
+  from   Video  @relation("RelatedFrom", fields: [fromId], references: [id], onDelete: Cascade)
+  to     Video  @relation("RelatedTo", fields: [toId], references: [id], onDelete: Cascade)
+
+  @@unique([fromId, toId])
+}
+
+model VideoAsset {
+  id          String    @id @default(cuid())
+  videoId     String
+  video       Video     @relation(fields: [videoId], references: [id], onDelete: Cascade)
+  kind        AssetKind
+  storageKey  String
+  bucket      String    @default("private")
+  mimeType    String
+  sizeBytes   Int
+  durationSec Int?
+  createdAt   DateTime  @default(now())
+
+  @@index([videoId, kind])
+}
+
+model Order {
+  id          String                @id @default(cuid())
+  reference   String                @unique
+  customerId  String
+  customer    Customer              @relation(fields: [customerId], references: [id])
+  videoId     String
+  video       Video                 @relation(fields: [videoId], references: [id])
+  amountPaise Int
+  currency    String                @default("INR")
+  status      OrderStatus           @default(PENDING)
+  createdAt   DateTime              @default(now())
+  updatedAt   DateTime              @updatedAt
+  payment     Payment?
+  entitlement PurchaseEntitlement?
+
+  @@index([customerId])
+  @@index([videoId])
+  @@index([createdAt])
+}
+
+model Payment {
+  id             String        @id @default(cuid())
+  orderId        String        @unique
+  order          Order         @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  provider       String
+  providerRef    String        @unique
+  status         PaymentStatus @default(PENDING)
+  amountPaise    Int
+  rawPayload     Json?
+  processedAt    DateTime?
+  refundedAt     DateTime?
+  refundReason   String?
+  idempotencyKey String        @unique
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+
+  @@index([status])
+  @@index([provider, providerRef])
+}
+
+model PurchaseEntitlement {
+  id         String   @id @default(cuid())
+  customerId String
+  customer   Customer @relation(fields: [customerId], references: [id])
+  videoId    String
+  video      Video    @relation(fields: [videoId], references: [id])
+  orderId    String   @unique
+  order      Order    @relation(fields: [orderId], references: [id])
+  createdAt  DateTime @default(now())
+
+  @@unique([customerId, videoId])
+  @@index([videoId])
+}
+
+model VideoAnalytics {
+  id        String   @id @default(cuid())
+  videoId   String
+  video     Video    @relation(fields: [videoId], references: [id], onDelete: Cascade)
+  event     String
+  visitorId String
+  createdAt DateTime @default(now())
+
+  @@index([videoId, event, createdAt])
+  @@index([visitorId, createdAt])
+}
+
+model WebsiteSettings {
+  id                     String   @id @default("default")
+  websiteName            String   @default("MasalaCorn")
+  logoPath               String?
+  faviconPath            String?
+  accentColor            String   @default("#FF7A00")
+  defaultPricePaise      Int      @default(900)
+  defaultPreviewDuration Int      @default(5)
+  supportEmail           String   @default("support@masalacorn.com")
+  homepageMode           String   @default("catalogue")
+  showRelatedVideos      Boolean  @default(true)
+  downloadsEnabled       Boolean  @default(true)
+  maintenanceMode        Boolean  @default(false)
+  legalNotice            String   @default("")
+  privacyPolicy          String   @db.Text
+  terms                  String   @db.Text
+  refundPolicy           String   @db.Text
+  indexingEnabled        Boolean  @default(true)
+  ageRestrictionEnabled  Boolean  @default(true)
+  ageRestrictionLabel    String   @default("18+")
+  paymentProvider        String   @default("sandbox")
+  updatedAt              DateTime @updatedAt
+}
+
+model ContentReport {
+  id         String    @id @default(cuid())
+  publicId   Int?
+  email      String
+  reason     String
+  details    String    @db.Text
+  status     String    @default("OPEN")
+  createdAt  DateTime  @default(now())
+  resolvedAt DateTime?
+}
+
+model AuditLog {
+  id         String     @id @default(cuid())
+  adminId    String?
+  admin      AdminUser? @relation(fields: [adminId], references: [id])
+  action     String
+  entityType String?
+  entityId   String?
+  metadata   Json?
+  ipHash     String?
+  createdAt  DateTime   @default(now())
+
+  @@index([createdAt])
+  @@index([action])
+}
+
+model VisitorEvent {
+  id        String   @id @default(cuid())
+  visitorId String
+  path      String
+  createdAt DateTime @default(now())
+
+  @@index([createdAt])
+  @@index([visitorId, createdAt])
+}

@@ -1,0 +1,38 @@
+function required(name: string): string {
+  const value = process.env[name];
+  if (!value) {
+    throw new Error(`Missing required environment variable: ${name}`);
+  }
+  return value;
+}
+
+export function getEnv() {
+  const nodeEnv = process.env.NODE_ENV || "development";
+  const paymentProvider = process.env.PAYMENT_PROVIDER || "sandbox";
+
+  return {
+    nodeEnv,
+    isProd: nodeEnv === "production",
+    appUrl: process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000",
+    databaseUrl: required("DATABASE_URL"),
+    authSecret: required("AUTH_SECRET"),
+    mediaSigningSecret: required("MEDIA_SIGNING_SECRET"),
+    paymentWebhookSecret: required("PAYMENT_WEBHOOK_SECRET"),
+    paymentProvider,
+    storageDriver: (process.env.STORAGE_DRIVER || "local") as "local" | "s3",
+    storageLocalDir: process.env.STORAGE_LOCAL_DIR || "./storage",
+    s3: {
+      endpoint: process.env.S3_ENDPOINT || "",
+      region: process.env.S3_REGION || "auto",
+      bucket: process.env.S3_BUCKET || "masalacorn-private",
+      accessKeyId: process.env.S3_ACCESS_KEY_ID || "",
+      secretAccessKey: process.env.S3_SECRET_ACCESS_KEY || "",
+      forcePathStyle: process.env.S3_FORCE_PATH_STYLE !== "false",
+    },
+    ffmpegPath: process.env.FFMPEG_PATH || "ffmpeg",
+    ffprobePath: process.env.FFPROBE_PATH || "ffprobe",
+    mediaTtlSeconds: Number(process.env.MEDIA_URL_TTL_SECONDS || 120),
+    maxVideoBytes: Number(process.env.MAX_VIDEO_BYTES || 2147483648),
+    maxImageBytes: Number(process.env.MAX_IMAGE_BYTES || 10485760),
+  };
+}
