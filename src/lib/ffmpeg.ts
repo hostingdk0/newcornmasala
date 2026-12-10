@@ -18,7 +18,17 @@ function ffprobeBin() {
   return ffprobeStatic?.path || "ffprobe";
 }
 
+function ensureExecutable(bin: string) {
+  if (process.platform === "win32") return;
+  try {
+    fs.chmodSync(bin, 0o755);
+  } catch {
+    // Bundled binaries are usually already executable.
+  }
+}
+
 function run(bin: string, args: string[]): Promise<{ stdout: string; stderr: string }> {
+  ensureExecutable(bin);
   return new Promise((resolve, reject) => {
     const child = spawn(bin, args, { windowsHide: true });
     let stdout = "";
@@ -35,6 +45,23 @@ function run(bin: string, args: string[]): Promise<{ stdout: string; stderr: str
       else reject(new Error(`${path.basename(bin)} failed (${code}): ${stderr.slice(-800)}`));
     });
   });
+}
+
+async function runFirst(bin: string, attempts: string[][]): Promise<void> {
+  let lastError: Error | null = null;
+  for (const args of attempts) {
+    const out = args[args.length - 1];
+    await fs.promises.rm(out, { force: true }).catch(() => {});
+    try {
+      await run(bin, args);
+      const stat = await fs.promises.stat(out).catch(() => null);
+      if (stat && stat.size > 32) return;
+      lastError = new Error("FFmpeg produced an empty file.");
+    } catch (error) {
+      lastError = error instanceof Error ? error : new Error("FFmpeg failed.");
+    }
+  }
+  throw lastError || new Error("FFmpeg failed.");
 }
 
 export async function hasFfmpeg(): Promise<boolean> {
@@ -68,8 +95,11 @@ export async function generatePreview(input: {
   const out = path.join(os.tmpdir(), `mc-preview-${crypto.randomUUID()}.mp4`);
   const start = String(Math.max(0, input.startSec));
   const length = String(Math.max(1, input.durationSec));
-  try {
-    await run(ffmpegBin(), [
+  const bin = ffmpegBin();
+  // Commas in filter expressions must be escaped. Quotes are literal when spawned without a shell.
+  const scale = "scale=w=min(1280\\,iw):h=-2";
+  await runFirst(bin, [
+    [
       "-y",
       "-ss",
       start,
@@ -78,25 +108,49 @@ export async function generatePreview(input: {
       "-t",
       length,
       "-vf",
-      "scale='min(1280,iw)':-2",
+      scale,
       "-c:v",
       "libx264",
       "-preset",
       "veryfast",
+      "-pix_fmt",
+      "yuv420p",
       "-crf",
       "23",
       "-c:a",
       "aac",
       "-ac",
       "2",
+      "-ar",
+      "44100",
       "-b:a",
       "128k",
       "-movflags",
       "+faststart",
       out,
-    ]);
-  } catch {
-    await run(ffmpegBin(), [
+    ],
+    [
+      "-y",
+      "-ss",
+      start,
+      "-i",
+      input.sourcePath,
+      "-t",
+      length,
+      "-vf",
+      "scale=trunc(iw/2)*2:trunc(ih/2)*2",
+      "-c:v",
+      "libx264",
+      "-preset",
+      "veryfast",
+      "-pix_fmt",
+      "yuv420p",
+      "-an",
+      "-movflags",
+      "+faststart",
+      out,
+    ],
+    [
       "-y",
       "-ss",
       start,
@@ -107,13 +161,31 @@ export async function generatePreview(input: {
       "-c:v",
       "libx264",
       "-preset",
-      "veryfast",
+      "ultrafast",
+      "-pix_fmt",
+      "yuv420p",
       "-an",
       "-movflags",
       "+faststart",
       out,
-    ]);
-  }
+    ],
+    [
+      "-y",
+      "-ss",
+      start,
+      "-i",
+      input.sourcePath,
+      "-t",
+      length,
+      "-c",
+      "copy",
+      "-avoid_negative_ts",
+      "make_zero",
+      "-movflags",
+      "+faststart",
+      out,
+    ],
+  ]);
   const durationSec = await probeDuration(out);
   if (!durationSec) throw new Error("Preview file was created but duration could not be read.");
   return { path: out, durationSec };
@@ -124,19 +196,35 @@ export async function generateThumbnail(input: {
   atSec?: number;
 }): Promise<string> {
   const out = path.join(os.tmpdir(), `mc-thumb-${crypto.randomUUID()}.jpg`);
-  await run(ffmpegBin(), [
-    "-y",
-    "-ss",
-    String(Math.max(0, input.atSec ?? 1)),
-    "-i",
-    input.sourcePath,
-    "-frames:v",
-    "1",
-    "-q:v",
-    "3",
-    "-vf",
-    "scale='min(1280,iw)':-2",
-    out,
+  const start = String(Math.max(0, input.atSec ?? 1));
+  const bin = ffmpegBin();
+  await runFirst(bin, [
+    [
+      "-y",
+      "-ss",
+      start,
+      "-i",
+      input.sourcePath,
+      "-frames:v",
+      "1",
+      "-q:v",
+      "3",
+      "-vf",
+      "scale=w=min(1280\\,iw):h=-2",
+      out,
+    ],
+    [
+      "-y",
+      "-ss",
+      start,
+      "-i",
+      input.sourcePath,
+      "-frames:v",
+      "1",
+      "-q:v",
+      "3",
+      out,
+    ],
   ]);
   return out;
 }
