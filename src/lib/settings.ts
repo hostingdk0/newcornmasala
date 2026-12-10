@@ -1,5 +1,5 @@
 import type { WebsiteSettings } from "@prisma/client";
-import { prisma } from "@/lib/db";
+import { isDatabaseEnabled, prisma } from "@/lib/db";
 import { DEFAULT_POLICIES } from "@/lib/legal-defaults";
 
 export function defaultWebsiteSettings(): WebsiteSettings {
@@ -29,6 +29,9 @@ export function defaultWebsiteSettings(): WebsiteSettings {
 }
 
 export async function getSettings() {
+  if (!isDatabaseEnabled()) {
+    return defaultWebsiteSettings();
+  }
   try {
     const existing = await prisma.websiteSettings.findUnique({
       where: { id: "default" },

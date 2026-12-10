@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { SiteHeader } from "@/components/site/header";
 import { SiteFooter } from "@/components/site/footer";
+import { isDatabaseEnabled } from "@/lib/db";
 import { getSettings } from "@/lib/settings";
 import { RecoverForm } from "@/components/site/recover-form";
 
@@ -18,14 +19,16 @@ export default async function ContactPage() {
         <p className="mt-3 text-muted-foreground">
           Email {settings.supportEmail} for billing, access, or content questions.
         </p>
-        <div className="mt-8 rounded-xl border border-border bg-card p-5">
-          <h2 className="font-medium">Restore a purchase</h2>
-          <p className="mt-1 text-sm text-muted-foreground">
-            Use the email from checkout. In development a recovery token is shown on screen because no
-            mail provider is configured.
-          </p>
-          <RecoverForm />
-        </div>
+        {isDatabaseEnabled() ? (
+          <div className="mt-8 rounded-xl border border-border bg-card p-5">
+            <h2 className="font-medium">Restore a purchase</h2>
+            <p className="mt-1 text-sm text-muted-foreground">
+              Use the email from checkout. In development a recovery token is shown on screen because no
+              mail provider is configured.
+            </p>
+            <RecoverForm />
+          </div>
+        ) : null}
       </main>
       <SiteFooter />
     </div>

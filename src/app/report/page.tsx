@@ -2,12 +2,16 @@ import type { Metadata } from "next";
 import { SiteHeader } from "@/components/site/header";
 import { SiteFooter } from "@/components/site/footer";
 import { ReportForm } from "@/components/site/report-form";
+import { isDatabaseEnabled } from "@/lib/db";
+import { getSettings } from "@/lib/settings";
 
 export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = { title: "Report content" };
 
-export default function ReportPage() {
+export default async function ReportPage() {
+  const settings = await getSettings();
+  const canStoreReports = isDatabaseEnabled();
   return (
     <div className="flex min-h-full flex-col">
       <SiteHeader />
@@ -16,7 +20,13 @@ export default function ReportPage() {
         <p className="mt-2 text-sm text-muted-foreground">
           Use this form for copyright, privacy, or removal requests.
         </p>
-        <ReportForm />
+        {canStoreReports ? (
+          <ReportForm />
+        ) : (
+          <p className="mt-8 rounded-xl border border-border bg-card p-5 text-sm text-muted-foreground">
+            Email {settings.supportEmail} with the video link and your request.
+          </p>
+        )}
       </main>
       <SiteFooter />
     </div>

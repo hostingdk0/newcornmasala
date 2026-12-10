@@ -7,6 +7,21 @@ const globalForPrisma = globalThis as unknown as {
   pool?: Pool;
 };
 
+/** Public pages can render without Postgres. Hostinger has no PostgreSQL. */
+export function isDatabaseEnabled(): boolean {
+  const connectionString = process.env.DATABASE_URL;
+  if (!connectionString) return false;
+  try {
+    const { hostname } = new URL(connectionString);
+    const loopback =
+      hostname === "127.0.0.1" || hostname === "localhost" || hostname === "::1";
+    if (loopback && process.env.NODE_ENV === "production") return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function createClient() {
   const connectionString = process.env.DATABASE_URL;
   if (!connectionString) {
