@@ -4,6 +4,8 @@ import { SiteFooter } from "@/components/site/footer";
 import { getSettings } from "@/lib/settings";
 import { RecoverForm } from "@/components/site/recover-form";
 
+export const dynamic = "force-dynamic";
+
 export const metadata: Metadata = { title: "Contact" };
 
 export default async function ContactPage() {

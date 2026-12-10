@@ -5,6 +5,8 @@ import "./globals.css";
 import { getSettings } from "@/lib/settings";
 import { appUrl } from "@/lib/utils";
 
+export const dynamic = "force-dynamic";
+
 const inter = Inter({
   subsets: ["latin"],
   variable: "--font-inter",

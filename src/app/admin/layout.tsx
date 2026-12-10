@@ -2,6 +2,8 @@ import { Suspense } from "react";
 import { AdminSidebar } from "@/components/admin/sidebar";
 import { getAdminSession } from "@/lib/session";
 
+export const dynamic = "force-dynamic";
+
 export default function AdminLayout({ children }: LayoutProps<"/admin">) {
   return (
     <Suspense>

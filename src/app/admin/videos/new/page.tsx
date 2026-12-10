@@ -4,6 +4,8 @@ import { getSettings } from "@/lib/settings";
 import { paiseToRupees } from "@/lib/utils";
 import { UploadForm } from "@/components/admin/upload-form";
 
+export const dynamic = "force-dynamic";
+
 export default async function NewVideoPage() {
   await requireAdmin();
   const [categories, settings] = await Promise.all([

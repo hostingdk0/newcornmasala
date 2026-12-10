@@ -6,6 +6,8 @@ import { Button } from "@/components/ui/button";
 import Link from "next/link";
 import { assetUrl } from "@/lib/video-view";
 
+export const dynamic = "force-dynamic";
+
 export default async function AdminVideosPage({
   searchParams,
 }: PageProps<"/admin/videos">) {

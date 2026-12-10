@@ -6,6 +6,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 
+export const dynamic = "force-dynamic";
+
 export default async function TransactionsPage({
   searchParams,
 }: PageProps<"/admin/transactions">) {

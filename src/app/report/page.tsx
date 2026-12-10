@@ -3,6 +3,8 @@ import { SiteHeader } from "@/components/site/header";
 import { SiteFooter } from "@/components/site/footer";
 import { ReportForm } from "@/components/site/report-form";
 
+export const dynamic = "force-dynamic";
+
 export const metadata: Metadata = { title: "Report content" };
 
 export default function ReportPage() {

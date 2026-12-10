@@ -4,6 +4,8 @@ import { prisma } from "@/lib/db";
 import { paiseToRupees } from "@/lib/utils";
 import { EditVideoForm } from "@/components/admin/edit-video-form";
 
+export const dynamic = "force-dynamic";
+
 export default async function EditVideoPage({
   params,
 }: PageProps<"/admin/videos/[id]">) {

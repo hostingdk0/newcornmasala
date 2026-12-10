@@ -3,6 +3,8 @@ import { prisma } from "@/lib/db";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { AnalyticsCharts } from "@/components/admin/analytics-charts";
 
+export const dynamic = "force-dynamic";
+
 export default async function AnalyticsPage() {
   await requireAdmin();
   const since = new Date(Date.now() - 14 * 86400000);

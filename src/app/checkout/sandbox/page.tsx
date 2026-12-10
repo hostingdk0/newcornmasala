@@ -4,6 +4,8 @@ import { formatInrFromPaise } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 
+export const dynamic = "force-dynamic";
+
 export default async function SandboxCheckoutPage({
   searchParams,
 }: PageProps<"/checkout/sandbox">) {
