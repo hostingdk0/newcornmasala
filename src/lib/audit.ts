@@ -1,7 +1,7 @@
 import { headers } from "next/headers";
 import { createHash } from "node:crypto";
 import { Prisma } from "@prisma/client";
-import { prisma } from "@/lib/db";
+import { isDatabaseEnabled, prisma } from "@/lib/db";
 import { clientIp } from "@/lib/rate-limit";
 
 export async function writeAudit(input: {
@@ -19,6 +19,8 @@ export async function writeAudit(input: {
   } catch {
     ipHash = undefined;
   }
+
+  if (!isDatabaseEnabled()) return;
 
   await prisma.auditLog.create({
     data: {

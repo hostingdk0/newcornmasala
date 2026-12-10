@@ -128,8 +128,9 @@ async function storePrivate(key: string, file: string, mime: string) {
 }
 
 async function main() {
-  const email = (process.env.ADMIN_EMAIL || "admin@masalacorn.com").toLowerCase();
-  const password = process.env.ADMIN_PASSWORD || "MasalaCorn!admin";
+  const username = (process.env.ADMIN_USERNAME || "admin").trim().toLowerCase();
+  const email = `${username}@masalacorn.com`;
+  const password = process.env.ADMIN_PASSWORD || "Root@Admin@1234";
   const passwordHash = await bcrypt.hash(password, 12);
 
   await prisma.adminUser.upsert({

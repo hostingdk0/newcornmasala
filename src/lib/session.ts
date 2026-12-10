@@ -8,7 +8,7 @@ export const VISITOR_COOKIE = "mc_vid";
 
 export type AdminSession = {
   sub: string;
-  email: string;
+  username: string;
   name: string;
   role: "admin";
 };

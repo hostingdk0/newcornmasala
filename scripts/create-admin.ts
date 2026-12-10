@@ -8,11 +8,12 @@ const pool = new Pool({ connectionString: process.env.DATABASE_URL });
 const prisma = new PrismaClient({ adapter: new PrismaPg(pool) });
 
 async function main() {
-  const email = (process.env.ADMIN_EMAIL || "").toLowerCase();
+  const username = (process.env.ADMIN_USERNAME || "").trim().toLowerCase();
+  const email = username ? `${username}@masalacorn.com` : "";
   const password = process.env.ADMIN_PASSWORD || "";
   const name = process.env.ADMIN_NAME || "MasalaCorn Admin";
-  if (!email || !password) {
-    throw new Error("Set ADMIN_EMAIL and ADMIN_PASSWORD before creating an admin.");
+  if (!username || !password) {
+    throw new Error("Set ADMIN_USERNAME and ADMIN_PASSWORD before creating an admin.");
   }
   const passwordHash = await bcrypt.hash(password, 12);
   const admin = await prisma.adminUser.upsert({
@@ -20,7 +21,7 @@ async function main() {
     update: { passwordHash, name },
     create: { email, name, passwordHash },
   });
-  console.log(`Admin ready: ${admin.email}`);
+  console.log(`Admin ready: ${username}`);
 }
 
 main()

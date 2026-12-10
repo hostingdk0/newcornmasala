@@ -14,17 +14,17 @@ export async function POST(request: NextRequest) {
   const body = await request.json().catch(() => null);
   const parsed = loginSchema.safeParse(body);
   if (!parsed.success) {
-    return NextResponse.json({ error: "Invalid email or password." }, { status: 400 });
+    return NextResponse.json({ error: "Invalid username or password." }, { status: 400 });
   }
 
-  const admin = await authenticateAdmin(parsed.data.email, parsed.data.password);
+  const admin = await authenticateAdmin(parsed.data.username, parsed.data.password);
   if (!admin) {
-    return NextResponse.json({ error: "Invalid email or password." }, { status: 401 });
+    return NextResponse.json({ error: "Invalid username or password." }, { status: 401 });
   }
 
   const token = await signAdminSession({
     sub: admin.id,
-    email: admin.email,
+    username: admin.username,
     name: admin.name,
     role: "admin",
   });
