@@ -22,6 +22,15 @@ export function isDatabaseEnabled(): boolean {
   }
 }
 
+export async function withDb<T>(fn: () => Promise<T>, fallback: T): Promise<T> {
+  if (!isDatabaseEnabled()) return fallback;
+  try {
+    return await fn();
+  } catch {
+    return fallback;
+  }
+}
+
 function createClient() {
   const connectionString = process.env.DATABASE_URL;
   if (!connectionString) {
@@ -38,8 +47,15 @@ function createClient() {
   return new PrismaClient({ adapter: new PrismaPg(pool) });
 }
 
-export const prisma = globalForPrisma.prisma ?? createClient();
+export const prisma: PrismaClient = process.env.DATABASE_URL
+  ? (globalForPrisma.prisma ?? createClient())
+  : (new Proxy({} as PrismaClient, {
+      get(_target, prop) {
+        if (prop === "then") return undefined;
+        throw new Error("Database is not configured");
+      },
+    }));
 
-if (process.env.NODE_ENV !== "production") {
+if (process.env.NODE_ENV !== "production" && process.env.DATABASE_URL) {
   globalForPrisma.prisma = prisma;
 }

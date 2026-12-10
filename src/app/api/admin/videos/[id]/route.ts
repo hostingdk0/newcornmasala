@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
-import { requireAdminApi } from "@/lib/admin-api";
+import { requireAdminApi, requireDatabase } from "@/lib/admin-api";
 import { writeAudit } from "@/lib/audit";
 import { releaseVideoFromPublicId } from "@/lib/short-id";
 import { rupeesToPaise } from "@/lib/utils";
@@ -15,6 +15,8 @@ export async function PATCH(
 ) {
   const auth = await requireAdminApi();
   if (auth.error) return auth.error;
+  const dbError = requireDatabase();
+  if (dbError) return dbError;
   const { id } = await context.params;
   const video = await prisma.video.findUnique({ where: { id } });
   if (!video) return NextResponse.json({ error: "Not found" }, { status: 404 });
@@ -104,6 +106,8 @@ export async function DELETE(
 ) {
   const auth = await requireAdminApi();
   if (auth.error) return auth.error;
+  const dbError = requireDatabase();
+  if (dbError) return dbError;
   const { id } = await context.params;
   const video = await prisma.video.findUnique({ where: { id } });
   if (!video) return NextResponse.json({ error: "Not found" }, { status: 404 });

@@ -1,5 +1,5 @@
 import { requireAdmin } from "@/lib/auth";
-import { prisma } from "@/lib/db";
+import { prisma, withDb } from "@/lib/db";
 import { VideoTable } from "@/components/admin/video-table";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -15,7 +15,8 @@ export default async function AdminVideosPage({
   const params = await searchParams;
   const q = typeof params.q === "string" ? params.q : "";
   const status = typeof params.status === "string" ? params.status : "";
-  const videos = await prisma.video.findMany({
+  const videos = await withDb(
+    () => prisma.video.findMany({
     where: {
       ...(q
         ? {
@@ -34,7 +35,9 @@ export default async function AdminVideosPage({
       orders: { include: { payment: true } },
     },
     orderBy: { createdAt: "desc" },
-  });
+    }),
+    [],
+  );
 
   return (
     <main className="space-y-6 p-4 md:p-8">

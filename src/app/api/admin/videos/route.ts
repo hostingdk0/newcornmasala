@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { prisma } from "@/lib/db";
-import { requireAdminApi } from "@/lib/admin-api";
+import { requireAdminApi, requireDatabase } from "@/lib/admin-api";
 import { videoFormSchema, ALLOWED_IMAGE_TYPES, ALLOWED_VIDEO_TYPES } from "@/lib/validation";
 import { allocatePublicId, bindPublicId } from "@/lib/short-id";
 import { storage } from "@/lib/storage";
@@ -15,6 +15,8 @@ import { rupeesToPaise } from "@/lib/utils";
 export async function GET(request: NextRequest) {
   const auth = await requireAdminApi();
   if (auth.error) return auth.error;
+  const dbError = requireDatabase();
+  if (dbError) return NextResponse.json({ videos: [] });
   const q = request.nextUrl.searchParams.get("q") || "";
   const status = request.nextUrl.searchParams.get("status") || "";
   const videos = await prisma.video.findMany({
@@ -42,6 +44,8 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   const auth = await requireAdminApi();
   if (auth.error) return auth.error;
+  const dbError = requireDatabase();
+  if (dbError) return dbError;
 
   const form = await request.formData();
   const parsed = videoFormSchema.safeParse({

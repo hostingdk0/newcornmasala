@@ -1,6 +1,6 @@
 import { notFound } from "next/navigation";
 import { requireAdmin } from "@/lib/auth";
-import { prisma } from "@/lib/db";
+import { prisma, withDb } from "@/lib/db";
 import { paiseToRupees } from "@/lib/utils";
 import { EditVideoForm } from "@/components/admin/edit-video-form";
 
@@ -11,12 +11,19 @@ export default async function EditVideoPage({
 }: PageProps<"/admin/videos/[id]">) {
   await requireAdmin();
   const { id } = await params;
-  const video = await prisma.video.findUnique({
-    where: { id },
-    include: { assets: true, category: true },
-  });
+  const video = await withDb(
+    () =>
+      prisma.video.findUnique({
+        where: { id },
+        include: { assets: true, category: true },
+      }),
+    null,
+  );
   if (!video) notFound();
-  const categories = await prisma.category.findMany({ orderBy: { name: "asc" } });
+  const categories = await withDb(
+    () => prisma.category.findMany({ orderBy: { name: "asc" } }),
+    [],
+  );
   return (
     <main className="mx-auto max-w-3xl space-y-6 p-4 md:p-8">
       <div>

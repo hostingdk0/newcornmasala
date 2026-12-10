@@ -1,5 +1,5 @@
 import { requireAdmin } from "@/lib/auth";
-import { prisma } from "@/lib/db";
+import { prisma, withDb } from "@/lib/db";
 import { getSettings } from "@/lib/settings";
 import { paiseToRupees } from "@/lib/utils";
 import { UploadForm } from "@/components/admin/upload-form";
@@ -9,7 +9,7 @@ export const dynamic = "force-dynamic";
 export default async function NewVideoPage() {
   await requireAdmin();
   const [categories, settings] = await Promise.all([
-    prisma.category.findMany({ orderBy: { name: "asc" } }),
+    withDb(() => prisma.category.findMany({ orderBy: { name: "asc" } }), []),
     getSettings(),
   ]);
   return (

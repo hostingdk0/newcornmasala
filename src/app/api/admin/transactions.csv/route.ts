@@ -1,10 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
-import { requireAdminApi } from "@/lib/admin-api";
+import { requireAdminApi, requireDatabase } from "@/lib/admin-api";
 
 export async function GET(request: NextRequest) {
   const auth = await requireAdminApi();
   if (auth.error) return auth.error;
+  const dbError = requireDatabase();
+  if (dbError) return dbError;
   const q = request.nextUrl.searchParams.get("q") || "";
   const status = request.nextUrl.searchParams.get("status") || "";
   const rows = await prisma.payment.findMany({

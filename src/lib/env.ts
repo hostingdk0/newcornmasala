@@ -14,7 +14,7 @@ export function getEnv() {
     nodeEnv,
     isProd: nodeEnv === "production",
     appUrl: process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000",
-    databaseUrl: required("DATABASE_URL"),
+    databaseUrl: process.env.DATABASE_URL || "",
     authSecret: required("AUTH_SECRET"),
     mediaSigningSecret: required("MEDIA_SIGNING_SECRET"),
     paymentWebhookSecret: required("PAYMENT_WEBHOOK_SECRET"),

@@ -1,5 +1,5 @@
 import { requireAdmin } from "@/lib/auth";
-import { prisma } from "@/lib/db";
+import { prisma, withDb } from "@/lib/db";
 import { formatInrFromPaise } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -30,14 +30,18 @@ export default async function TransactionsPage({
       : {}),
   };
   const [rows, total] = await Promise.all([
-    prisma.payment.findMany({
-      where,
-      include: { order: { include: { video: true, customer: true } } },
-      orderBy: { createdAt: "desc" },
-      skip: (page - 1) * take,
-      take,
-    }),
-    prisma.payment.count({ where }),
+    withDb(
+      () =>
+        prisma.payment.findMany({
+          where,
+          include: { order: { include: { video: true, customer: true } } },
+          orderBy: { createdAt: "desc" },
+          skip: (page - 1) * take,
+          take,
+        }),
+      [],
+    ),
+    withDb(() => prisma.payment.count({ where }), 0),
   ]);
   const pages = Math.max(1, Math.ceil(total / take));
 
