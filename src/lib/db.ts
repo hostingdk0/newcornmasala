@@ -1,25 +1,36 @@
 import { PrismaClient } from "@prisma/client";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { Pool } from "pg";
+import { createJsonPrisma } from "@/lib/json-prisma";
+import { isSupabaseConfigured } from "@/lib/supabase";
 
 const globalForPrisma = globalThis as unknown as {
   prisma?: PrismaClient;
   pool?: Pool;
 };
 
-/** Public pages can render without Postgres. Hostinger has no PostgreSQL. */
-export function isDatabaseEnabled(): boolean {
-  const connectionString = process.env.DATABASE_URL;
-  if (!connectionString) return false;
+function isLoopbackDatabaseUrl(connectionString: string) {
   try {
     const { hostname } = new URL(connectionString);
-    const loopback =
-      hostname === "127.0.0.1" || hostname === "localhost" || hostname === "::1";
-    if (loopback && process.env.NODE_ENV === "production") return false;
-    return true;
+    return hostname === "127.0.0.1" || hostname === "localhost" || hostname === "::1";
   } catch {
     return false;
   }
+}
+
+/** True when a real PostgreSQL URL is present (not Hostinger's placeholder). */
+export function isPostgresEnabled(): boolean {
+  const connectionString = process.env.DATABASE_URL;
+  if (!connectionString) return false;
+  if (isLoopbackDatabaseUrl(connectionString) && process.env.NODE_ENV === "production") {
+    return false;
+  }
+  return true;
+}
+
+/** Videos, settings, and admin CRUD can run on Postgres or Supabase Storage. */
+export function isDatabaseEnabled(): boolean {
+  return isPostgresEnabled() || isSupabaseConfigured();
 }
 
 export async function withDb<T>(fn: () => Promise<T>, fallback: T): Promise<T> {
@@ -31,7 +42,7 @@ export async function withDb<T>(fn: () => Promise<T>, fallback: T): Promise<T> {
   }
 }
 
-function createClient() {
+function createPostgresClient() {
   const connectionString = process.env.DATABASE_URL;
   if (!connectionString) {
     throw new Error("DATABASE_URL is not set");
@@ -47,15 +58,23 @@ function createClient() {
   return new PrismaClient({ adapter: new PrismaPg(pool) });
 }
 
-export const prisma: PrismaClient = process.env.DATABASE_URL
-  ? (globalForPrisma.prisma ?? createClient())
-  : (new Proxy({} as PrismaClient, {
-      get(_target, prop) {
-        if (prop === "then") return undefined;
-        throw new Error("Database is not configured");
-      },
-    }));
+function createAppClient(): PrismaClient {
+  if (isPostgresEnabled()) {
+    return globalForPrisma.prisma ?? createPostgresClient();
+  }
+  if (isSupabaseConfigured()) {
+    return createJsonPrisma();
+  }
+  return new Proxy({} as PrismaClient, {
+    get(_target, prop) {
+      if (prop === "then") return undefined;
+      throw new Error("Database is not configured");
+    },
+  });
+}
 
-if (process.env.NODE_ENV !== "production" && process.env.DATABASE_URL) {
+export const prisma: PrismaClient = createAppClient();
+
+if (process.env.NODE_ENV !== "production" && isPostgresEnabled()) {
   globalForPrisma.prisma = prisma;
 }

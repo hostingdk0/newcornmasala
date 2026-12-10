@@ -19,7 +19,10 @@ export function getEnv() {
     mediaSigningSecret: required("MEDIA_SIGNING_SECRET"),
     paymentWebhookSecret: required("PAYMENT_WEBHOOK_SECRET"),
     paymentProvider,
-    storageDriver: (process.env.STORAGE_DRIVER || "local") as "local" | "s3",
+    storageDriver: (process.env.STORAGE_DRIVER || "local") as "local" | "s3" | "supabase",
+    supabaseUrl: process.env.SUPABASE_URL || "",
+    supabaseServiceRoleKey:
+      process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SECRET_KEY || "",
     storageLocalDir: process.env.STORAGE_LOCAL_DIR || "./storage",
     s3: {
       endpoint: process.env.S3_ENDPOINT || "",

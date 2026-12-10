@@ -13,7 +13,10 @@ export async function requireAdminApi() {
 export function requireDatabase() {
   if (isDatabaseEnabled()) return null;
   return NextResponse.json(
-    { error: "Database is not connected. You can browse admin, but this action needs storage." },
+    {
+      error:
+        "Storage is not connected. Set SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY, then rebuild.",
+    },
     { status: 503 },
   );
 }

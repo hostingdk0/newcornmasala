@@ -2,6 +2,7 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import { getEnv } from "@/lib/env";
 import { localStorageDriver } from "@/lib/storage/local";
 import { s3StorageDriver } from "@/lib/storage/s3";
+import { supabaseStorageDriver } from "@/lib/storage/supabase";
 
 export type StoredObject = {
   key: string;
@@ -46,6 +47,7 @@ export type StorageDriver = {
 export function storage(): StorageDriver {
   const env = getEnv();
   if (env.storageDriver === "s3") return s3StorageDriver;
+  if (env.storageDriver === "supabase") return supabaseStorageDriver;
   return localStorageDriver;
 }
 
