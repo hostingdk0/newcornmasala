@@ -13,6 +13,7 @@ import { hasFfmpeg } from "@/lib/ffmpeg";
 import { writeAudit } from "@/lib/audit";
 import { getEnv } from "@/lib/env";
 import { rupeesToPaise } from "@/lib/utils";
+import { resolveAdminVideoSource, writeIncomingFile } from "@/lib/write-incoming-file";
 
 export const maxDuration = 300;
 
@@ -80,17 +81,17 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const videoFile = form.get("video") as File | null;
   const previewFile = form.get("previewFile") as File | null;
   const thumbFile = form.get("thumbnail") as File | null;
   const env = getEnv();
-  if (!videoFile || videoFile.size < 1) {
+  const source = await resolveAdminVideoSource(form, auth.session!.sub);
+  if (!source) {
     return NextResponse.json({ error: "A video file is required." }, { status: 400 });
   }
-  if (videoFile.size > env.maxVideoBytes) {
+  if (source.size > env.maxVideoBytes) {
     return NextResponse.json({ error: "Video exceeds the maximum file size." }, { status: 400 });
   }
-  if (videoFile.type && !ALLOWED_VIDEO_TYPES.has(videoFile.type) && !videoFile.name.match(/\.(mp4|webm|mov|mkv)$/i)) {
+  if (source.mimeType && !ALLOWED_VIDEO_TYPES.has(source.mimeType) && !source.filename.match(/\.(mp4|webm|mov|mkv)$/i)) {
     return NextResponse.json({ error: "Unsupported video type." }, { status: 400 });
   }
   if (thumbFile && thumbFile.size > 0) {
@@ -113,11 +114,10 @@ export async function POST(request: NextRequest) {
   const publicId = await allocatePublicId(
     parsed.data.customPublicId ? Number(parsed.data.customPublicId) : null,
   );
-  const ext = path.extname(videoFile.name) || ".mp4";
+  const ext = path.extname(source.filename) || ".mp4";
   const tmpDir = path.join(os.tmpdir(), "masalacorn");
   await fs.mkdir(tmpDir, { recursive: true });
-  const sourcePath = path.join(tmpDir, `${publicId}-orig${ext}`);
-  await fs.writeFile(sourcePath, Buffer.from(await videoFile.arrayBuffer()));
+  const sourcePath = source.sourcePath;
 
   const originalKey = `videos/${publicId}/original${ext}`;
   const originalBuf = await fs.readFile(sourcePath);
@@ -125,19 +125,19 @@ export async function POST(request: NextRequest) {
     key: originalKey,
     bucket: "private",
     body: originalBuf,
-    mimeType: videoFile.type || "video/mp4",
+    mimeType: source.mimeType || "video/mp4",
   });
 
   let previewSourcePath: string | undefined;
   if (previewFile && previewFile.size > 0) {
     previewSourcePath = path.join(tmpDir, `${publicId}-preview-src${path.extname(previewFile.name) || ".mp4"}`);
-    await fs.writeFile(previewSourcePath, Buffer.from(await previewFile.arrayBuffer()));
+    await writeIncomingFile(previewFile, previewSourcePath);
   }
 
   let thumbnailSourcePath: string | undefined;
   if (thumbFile && thumbFile.size > 0) {
     thumbnailSourcePath = path.join(tmpDir, `${publicId}-thumb${path.extname(thumbFile.name) || ".jpg"}`);
-    await fs.writeFile(thumbnailSourcePath, Buffer.from(await thumbFile.arrayBuffer()));
+    await writeIncomingFile(thumbFile, thumbnailSourcePath);
   }
 
   const video = await prisma.video.create({
@@ -163,8 +163,8 @@ export async function POST(request: NextRequest) {
           kind: "ORIGINAL",
           storageKey: originalKey,
           bucket: "private",
-          mimeType: videoFile.type || "video/mp4",
-          sizeBytes: originalBuf.length,
+          mimeType: source.mimeType || "video/mp4",
+          sizeBytes: source.size,
         },
       },
     },

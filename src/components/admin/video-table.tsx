@@ -27,6 +27,10 @@ export type AdminVideoRow = {
   revenuePaise: number;
 };
 
+function openPublic(publicId: number) {
+  window.open(`/${publicId}`, "_blank", "noopener,noreferrer");
+}
+
 export function VideoTable({ videos }: { videos: AdminVideoRow[] }) {
   const router = useRouter();
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -52,102 +56,145 @@ export function VideoTable({ videos }: { videos: AdminVideoRow[] }) {
     setBusyId(null);
   }
 
+  function Actions({ v }: { v: AdminVideoRow }) {
+    return (
+      <div className="flex flex-wrap gap-1">
+        <Button size="sm" asChild>
+          <Link href={`/admin/videos/${v.id}`}>Edit</Link>
+        </Button>
+        <Button
+          size="sm"
+          variant="ghost"
+          onClick={() => {
+            navigator.clipboard.writeText(`${window.location.origin}/${v.publicId}`);
+            toast.success("Link copied");
+          }}
+        >
+          <Copy />
+        </Button>
+        <Button size="sm" variant="ghost" onClick={() => openPublic(v.publicId)}>
+          <ExternalLink />
+        </Button>
+        {v.processingStatus === "FAILED" ? (
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={busyId === v.id}
+            onClick={() => act(v.id, { action: "retry-processing" })}
+          >
+            Retry Processing
+          </Button>
+        ) : null}
+        {v.status === "PUBLISHED" ? (
+          <Button size="sm" variant="ghost" disabled={busyId === v.id} onClick={() => act(v.id, { status: "UNPUBLISHED" })}>
+            Unpublish
+          </Button>
+        ) : (
+          <Button size="sm" variant="ghost" disabled={busyId === v.id} onClick={() => act(v.id, { status: "PUBLISHED" })}>
+            Publish
+          </Button>
+        )}
+        <Button size="sm" variant="ghost" disabled={busyId === v.id} onClick={() => act(v.id, { status: "ARCHIVED" })}>
+          Archive
+        </Button>
+        <Button size="sm" variant="destructive" disabled={busyId === v.id} onClick={() => remove(v.id, v.publicId)}>
+          Delete
+        </Button>
+      </div>
+    );
+  }
+
   return (
-    <Table>
-      <TableHeader>
-        <TableRow>
-          <TableHead>Thumb</TableHead>
-          <TableHead>ID</TableHead>
-          <TableHead>Title</TableHead>
-          <TableHead>Price</TableHead>
-          <TableHead>Preview</TableHead>
-          <TableHead>Views</TableHead>
-          <TableHead>Purchases</TableHead>
-          <TableHead>Revenue</TableHead>
-          <TableHead>Status</TableHead>
-          <TableHead>Processing</TableHead>
-          <TableHead>Created</TableHead>
-          <TableHead>Actions</TableHead>
-        </TableRow>
-      </TableHeader>
-      <TableBody>
+    <>
+      <div className="space-y-3 md:hidden">
         {videos.map((v) => (
-          <TableRow key={v.id}>
-            <TableCell>
+          <article key={v.id} className="overflow-hidden rounded-xl border border-border bg-card p-3">
+            <div className="flex gap-3">
               {v.thumbnailUrl ? (
                 // eslint-disable-next-line @next/next/no-img-element
-                <img src={v.thumbnailUrl} alt="" className="h-12 w-20 rounded object-cover" />
+                <img src={v.thumbnailUrl} alt="" className="h-16 w-16 shrink-0 rounded-lg object-cover" />
               ) : (
-                <div className="h-12 w-20 rounded bg-secondary" />
+                <div className="h-16 w-16 shrink-0 rounded-lg bg-secondary" />
               )}
-            </TableCell>
-            <TableCell>{v.publicId}</TableCell>
-            <TableCell className="max-w-[180px] truncate">{v.title}</TableCell>
-            <TableCell>{formatInrFromPaise(v.pricePaise)}</TableCell>
-            <TableCell>{v.previewDurationSec}s</TableCell>
-            <TableCell>{v.views}</TableCell>
-            <TableCell>{v.purchases}</TableCell>
-            <TableCell>{formatInrFromPaise(v.revenuePaise)}</TableCell>
-            <TableCell>
-              <Badge variant={v.status === "PUBLISHED" ? "success" : "secondary"}>{v.status}</Badge>
-            </TableCell>
-            <TableCell>
-              <Badge variant={v.processingStatus === "READY" ? "success" : v.processingStatus === "FAILED" ? "destructive" : "warning"}>
-                {processingLabel(v.processingStatus)}
-                {v.processingStatus === "PROCESSING" ? ` ${v.processingProgress}%` : ""}
-              </Badge>
-            </TableCell>
-            <TableCell>{new Date(v.createdAt).toLocaleDateString("en-IN")}</TableCell>
-            <TableCell>
-              <div className="flex flex-wrap gap-1">
-                <Button size="sm" asChild>
-                  <Link href={`/admin/videos/${v.id}`}>Edit</Link>
-                </Button>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => {
-                    navigator.clipboard.writeText(`${window.location.origin}/${v.publicId}`);
-                    toast.success("Link copied");
-                  }}
-                >
-                  <Copy />
-                </Button>
-                <Button size="sm" variant="ghost" asChild>
-                  <a href={`/${v.publicId}`} target="_blank" rel="noreferrer">
-                    <ExternalLink />
-                  </a>
-                </Button>
-                {v.processingStatus === "FAILED" ? (
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    disabled={busyId === v.id}
-                    onClick={() => act(v.id, { action: "retry-processing" })}
-                  >
-                    Retry Processing
-                  </Button>
-                ) : null}
-                {v.status === "PUBLISHED" ? (
-                  <Button size="sm" variant="ghost" disabled={busyId === v.id} onClick={() => act(v.id, { status: "UNPUBLISHED" })}>
-                    Unpublish
-                  </Button>
-                ) : (
-                  <Button size="sm" variant="ghost" disabled={busyId === v.id} onClick={() => act(v.id, { status: "PUBLISHED" })}>
-                    Publish
-                  </Button>
-                )}
-                <Button size="sm" variant="ghost" disabled={busyId === v.id} onClick={() => act(v.id, { status: "ARCHIVED" })}>
-                  Archive
-                </Button>
-                <Button size="sm" variant="destructive" disabled={busyId === v.id} onClick={() => remove(v.id, v.publicId)}>
-                  Delete
-                </Button>
+              <div className="min-w-0 flex-1">
+                <p className="truncate font-medium">{v.title}</p>
+                <p className="mt-0.5 text-xs text-muted-foreground">
+                  /{v.publicId} · {formatInrFromPaise(v.pricePaise)}
+                </p>
+                <div className="mt-1 flex flex-wrap gap-1">
+                  <Badge variant={v.status === "PUBLISHED" ? "success" : "secondary"}>{v.status}</Badge>
+                  <Badge variant={v.processingStatus === "READY" ? "success" : v.processingStatus === "FAILED" ? "destructive" : "warning"}>
+                    {processingLabel(v.processingStatus)}
+                    {v.processingStatus === "PROCESSING" ? ` ${v.processingProgress}%` : ""}
+                  </Badge>
+                </div>
               </div>
-            </TableCell>
-          </TableRow>
+            </div>
+            <p className="mt-2 text-xs text-muted-foreground">
+              {v.views} views · {v.purchases} purchases · {formatInrFromPaise(v.revenuePaise)}
+            </p>
+            <div className="mt-3">
+              <Actions v={v} />
+            </div>
+          </article>
         ))}
-      </TableBody>
-    </Table>
+        {videos.length === 0 ? <p className="text-sm text-muted-foreground">No videos yet.</p> : null}
+      </div>
+
+      <div className="hidden overflow-x-auto md:block">
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>Thumb</TableHead>
+              <TableHead>ID</TableHead>
+              <TableHead>Title</TableHead>
+              <TableHead>Price</TableHead>
+              <TableHead>Preview</TableHead>
+              <TableHead>Views</TableHead>
+              <TableHead>Purchases</TableHead>
+              <TableHead>Revenue</TableHead>
+              <TableHead>Status</TableHead>
+              <TableHead>Processing</TableHead>
+              <TableHead>Created</TableHead>
+              <TableHead>Actions</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {videos.map((v) => (
+              <TableRow key={v.id}>
+                <TableCell>
+                  {v.thumbnailUrl ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img src={v.thumbnailUrl} alt="" className="h-12 w-20 rounded object-cover" />
+                  ) : (
+                    <div className="h-12 w-20 rounded bg-secondary" />
+                  )}
+                </TableCell>
+                <TableCell>{v.publicId}</TableCell>
+                <TableCell className="max-w-[180px] truncate">{v.title}</TableCell>
+                <TableCell>{formatInrFromPaise(v.pricePaise)}</TableCell>
+                <TableCell>{v.previewDurationSec}s</TableCell>
+                <TableCell>{v.views}</TableCell>
+                <TableCell>{v.purchases}</TableCell>
+                <TableCell>{formatInrFromPaise(v.revenuePaise)}</TableCell>
+                <TableCell>
+                  <Badge variant={v.status === "PUBLISHED" ? "success" : "secondary"}>{v.status}</Badge>
+                </TableCell>
+                <TableCell>
+                  <Badge variant={v.processingStatus === "READY" ? "success" : v.processingStatus === "FAILED" ? "destructive" : "warning"}>
+                    {processingLabel(v.processingStatus)}
+                    {v.processingStatus === "PROCESSING" ? ` ${v.processingProgress}%` : ""}
+                  </Badge>
+                </TableCell>
+                <TableCell>{new Date(v.createdAt).toLocaleDateString("en-IN")}</TableCell>
+                <TableCell>
+                  <Actions v={v} />
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      </div>
+    </>
   );
 }

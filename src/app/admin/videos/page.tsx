@@ -40,7 +40,7 @@ export default async function AdminVideosPage({
   );
 
   return (
-    <main className="space-y-6 p-4 md:p-8">
+    <main className="space-y-6 overflow-x-hidden p-4 md:p-8">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-2xl font-semibold">All videos</h1>
         <Button asChild>

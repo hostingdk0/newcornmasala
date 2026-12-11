@@ -17,6 +17,8 @@ type Props = {
   publicId: number;
   title: string;
   durationSec: number;
+  previewStartSec: number;
+  previewDurationSec: number;
   pricePaise: number;
   previewUrl: string | null;
   fullUrl: string | null;
@@ -72,10 +74,13 @@ export function VideoPageClient(props: Props) {
         posterUrl={props.posterUrl}
         unlocked={props.unlocked}
         durationSec={props.durationSec}
+        previewStartSec={props.previewStartSec}
+        previewDurationSec={props.previewDurationSec}
         pricePaise={props.pricePaise}
         processing={props.processing}
         onPreviewPlay={trackPreview}
         onUnlock={requestUnlock}
+        onUnlockDismiss={() => setPayOpen(false)}
       />
 
       <div className="mt-3 flex items-start justify-between gap-3">

@@ -31,6 +31,21 @@ const nextConfig: NextConfig = {
       bodySizeLimit: "512mb",
     },
   },
+  async headers() {
+    return [
+      {
+        source: "/admin/sw.js",
+        headers: [
+          { key: "Cache-Control", value: "no-cache, no-store, must-revalidate" },
+          { key: "Service-Worker-Allowed", value: "/admin/" },
+        ],
+      },
+      {
+        source: "/admin/manifest.webmanifest",
+        headers: [{ key: "Cache-Control", value: "no-cache" }],
+      },
+    ];
+  },
   turbopack: {
     rules: {
       "*.css": {

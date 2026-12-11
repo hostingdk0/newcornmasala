@@ -18,8 +18,8 @@ export default async function NewVideoPage() {
     withDb(() => peekNextPublicId(), 1000),
   ]);
   return (
-    <main className="mx-auto max-w-5xl space-y-5 p-4 md:p-8">
-      <div className="flex items-start justify-between gap-3">
+    <main className="mx-auto max-w-5xl space-y-5 overflow-x-hidden p-4 pb-8 md:p-8">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div>
           <h1 className="text-2xl font-semibold">Upload Video</h1>
           <p className="text-sm text-muted-foreground">Upload and configure your video.</p>

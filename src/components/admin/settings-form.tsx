@@ -83,11 +83,11 @@ export function SettingsForm({ settings }: { settings: WebsiteSettings }) {
           </select>
         </div>
       </div>
-      <label className="flex items-center gap-2 text-sm"><input type="checkbox" name="showRelatedVideos" defaultChecked={settings.showRelatedVideos} /> Related videos</label>
-      <label className="flex items-center gap-2 text-sm"><input type="checkbox" name="downloadsEnabled" defaultChecked={settings.downloadsEnabled} /> Download availability</label>
-      <label className="flex items-center gap-2 text-sm"><input type="checkbox" name="maintenanceMode" defaultChecked={settings.maintenanceMode} /> Maintenance mode</label>
-      <label className="flex items-center gap-2 text-sm"><input type="checkbox" name="indexingEnabled" defaultChecked={settings.indexingEnabled} /> Search-engine indexing</label>
-      <label className="flex items-center gap-2 text-sm"><input type="checkbox" name="ageRestrictionEnabled" defaultChecked={settings.ageRestrictionEnabled} /> Age restriction</label>
+      <label className="flex min-h-11 items-center gap-2 text-sm"><input type="checkbox" name="showRelatedVideos" defaultChecked={settings.showRelatedVideos} className="h-5 w-5 accent-[#FF7A00]" /> Related videos</label>
+      <label className="flex min-h-11 items-center gap-2 text-sm"><input type="checkbox" name="downloadsEnabled" defaultChecked={settings.downloadsEnabled} className="h-5 w-5 accent-[#FF7A00]" /> Download availability</label>
+      <label className="flex min-h-11 items-center gap-2 text-sm"><input type="checkbox" name="maintenanceMode" defaultChecked={settings.maintenanceMode} className="h-5 w-5 accent-[#FF7A00]" /> Maintenance mode</label>
+      <label className="flex min-h-11 items-center gap-2 text-sm"><input type="checkbox" name="indexingEnabled" defaultChecked={settings.indexingEnabled} className="h-5 w-5 accent-[#FF7A00]" /> Search-engine indexing</label>
+      <label className="flex min-h-11 items-center gap-2 text-sm"><input type="checkbox" name="ageRestrictionEnabled" defaultChecked={settings.ageRestrictionEnabled} className="h-5 w-5 accent-[#FF7A00]" /> Age restriction</label>
       <div className="space-y-2">
         <Label>Age label</Label>
         <Input name="ageRestrictionLabel" defaultValue={settings.ageRestrictionLabel} />

@@ -73,7 +73,7 @@ export function ImageDropzone({
         <input
           ref={inputRef}
           type="file"
-          accept="image/jpeg,image/png,image/webp"
+          accept="image/*,image/jpeg,image/png,image/webp"
           className="hidden"
           onChange={(e) => {
             apply(e.target.files?.[0] || null).catch(() => {});
@@ -107,12 +107,12 @@ export function ImageDropzone({
         <ImagePlus className="h-5 w-5" />
       </span>
       <p className="text-sm font-medium text-white">Upload thumbnail</p>
-      <p className="mt-1 text-xs text-[#A1A1AA]">Click or drag an image here</p>
+      <p className="mt-1 text-xs text-[#A1A1AA]">Tap to choose from your gallery</p>
       <p className="mt-2 text-[11px] text-[#71717A]">JPG, PNG, WEBP</p>
       <input
         ref={inputRef}
         type="file"
-        accept="image/jpeg,image/png,image/webp"
+        accept="image/*,image/jpeg,image/png,image/webp"
         className="hidden"
         onChange={(e) => {
           apply(e.target.files?.[0] || null).catch(() => {});

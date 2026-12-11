@@ -39,7 +39,7 @@ export default async function AnalyticsPage() {
   });
 
   return (
-    <main className="space-y-6 p-4 md:p-8">
+    <main className="space-y-6 overflow-x-hidden p-4 md:p-8">
       <h1 className="text-2xl font-semibold">Analytics</h1>
       <Card>
         <CardHeader>

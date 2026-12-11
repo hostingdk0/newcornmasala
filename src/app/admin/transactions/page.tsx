@@ -46,7 +46,7 @@ export default async function TransactionsPage({
   const pages = Math.max(1, Math.ceil(total / take));
 
   return (
-    <main className="space-y-6 p-4 md:p-8">
+    <main className="space-y-6 overflow-x-hidden p-4 md:p-8">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-2xl font-semibold">Transactions</h1>
         <Button asChild variant="secondary">
@@ -66,6 +66,24 @@ export default async function TransactionsPage({
         </select>
         <Button type="submit" variant="secondary">Filter</Button>
       </form>
+      <div className="space-y-3 md:hidden">
+        {rows.map((p) => (
+          <article key={p.id} className="rounded-xl border border-border bg-card p-3">
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <p className="truncate font-medium">{p.order.video.title}</p>
+                <p className="mt-0.5 text-xs text-muted-foreground">/{p.order.video.publicId} · {p.order.reference}</p>
+              </div>
+              <Badge variant={p.status === "SUCCESS" ? "success" : p.status === "FAILED" ? "destructive" : "warning"}>
+                {p.status}
+              </Badge>
+            </div>
+            <p className="mt-2 text-sm">{formatInrFromPaise(p.amountPaise)} · {p.provider}</p>
+            <p className="mt-1 text-xs text-muted-foreground">{p.createdAt.toLocaleString("en-IN")}</p>
+          </article>
+        ))}
+      </div>
+      <div className="hidden overflow-x-auto md:block">
       <Table>
         <TableHeader>
           <TableRow>
@@ -100,6 +118,7 @@ export default async function TransactionsPage({
           ))}
         </TableBody>
       </Table>
+      </div>
       <div className="flex gap-2">
         {page > 1 ? <Button asChild variant="outline"><a href={`?page=${page - 1}&q=${q}&status=${status}`}>Previous</a></Button> : null}
         <span className="py-2 text-sm text-muted-foreground">Page {page} of {pages}</span>

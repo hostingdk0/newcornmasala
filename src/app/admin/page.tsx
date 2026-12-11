@@ -32,7 +32,7 @@ export default async function AdminDashboardPage({
   ] as const;
 
   return (
-    <main className="space-y-8 p-4 md:p-8">
+    <main className="space-y-8 overflow-x-hidden p-4 md:p-8">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="text-2xl font-semibold">Dashboard</h1>
@@ -56,7 +56,7 @@ export default async function AdminDashboardPage({
             <CardHeader>
               <CardTitle className="text-sm font-medium text-muted-foreground">{label}</CardTitle>
             </CardHeader>
-            <CardContent className="text-2xl font-semibold">{value}</CardContent>
+            <CardContent className="text-xl font-semibold sm:text-2xl">{value}</CardContent>
           </Card>
         ))}
       </div>
@@ -68,9 +68,9 @@ export default async function AdminDashboardPage({
           <CardContent className="space-y-3">
             {stats.recentTransactions.map((p) => (
               <div key={p.id} className="flex items-center justify-between gap-3 text-sm">
-                <div>
-                  <p className="font-medium">{p.order.video.title}</p>
-                  <p className="text-muted-foreground">{p.order.reference}</p>
+                <div className="min-w-0">
+                  <p className="truncate font-medium">{p.order.video.title}</p>
+                  <p className="truncate text-muted-foreground">{p.order.reference}</p>
                 </div>
                 <Badge variant={p.status === "SUCCESS" ? "success" : "warning"}>{p.status}</Badge>
               </div>
@@ -86,8 +86,8 @@ export default async function AdminDashboardPage({
           </CardHeader>
           <CardContent className="space-y-3">
             {stats.topVideos.map((row) => (
-              <div key={row.video?.id} className="flex justify-between text-sm">
-                <span>{row.video?.title}</span>
+              <div key={row.video?.id} className="flex justify-between gap-3 text-sm">
+                <span className="min-w-0 truncate">{row.video?.title}</span>
                 <span className="text-muted-foreground">{row.purchases} purchases</span>
               </div>
             ))}

@@ -8,6 +8,7 @@ import {
   ListVideo,
   Pencil,
   Plus,
+  Share2,
   Sparkles,
   WandSparkles,
   X,
@@ -26,6 +27,7 @@ import {
 } from "@/lib/utils";
 import type { ImageMeta, VideoMeta } from "@/lib/media-meta";
 import { toast } from "sonner";
+import { uploadFileInChunks } from "@/lib/chunked-upload";
 
 type Category = { id: string; name: string };
 
@@ -100,6 +102,8 @@ export function VideoStudioForm({
 }: Props) {
   const router = useRouter();
   const xhrRef = useRef<XMLHttpRequest | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
+  const chunkIdRef = useRef<string | null>(null);
   const host = useMemo(() => {
     try {
       return new URL(siteOrigin).host.replace(/^www\./, "");
@@ -193,6 +197,7 @@ export function VideoStudioForm({
 
   function assignVideo(file: File | null, meta: VideoMeta | null, url: string | null) {
     if (videoUrl) URL.revokeObjectURL(videoUrl);
+    chunkIdRef.current = null;
     setVideoFile(file);
     setVideoMeta(meta);
     setVideoUrl(url);
@@ -232,7 +237,6 @@ export function VideoStudioForm({
     data.set("generatePreview", previewMode === "auto" ? "true" : "false");
     data.set("generateThumbnail", autoThumb && !thumbFile ? "true" : "false");
     if (mode === "create" && customPublicId) data.set("customPublicId", customPublicId);
-    if (videoFile) data.set("video", videoFile);
     if (thumbFile) data.set("thumbnail", thumbFile);
     if (previewMode === "custom" && previewFile) data.set("previewFile", previewFile);
     return data;
@@ -278,6 +282,32 @@ export function VideoStudioForm({
     setError(null);
     setUploaded(false);
     setUpload({ percent: 0, loaded: 0, total: videoFile?.size || 1, speedBps: 0, etaSec: 0 });
+    abortRef.current = new AbortController();
+
+    void (async () => {
+      try {
+        if (videoFile) {
+          const chunkId = await uploadFileInChunks(
+            videoFile,
+            (state) => setUpload(state),
+            abortRef.current?.signal,
+            chunkIdRef.current,
+          );
+          chunkIdRef.current = chunkId;
+          data.set("chunkUploadId", chunkId);
+        }
+      } catch (error) {
+        if ((error as DOMException).name === "AbortError") {
+          setBusy(false);
+          setError("Upload cancelled.");
+          return;
+        }
+        setBusy(false);
+        const message = error instanceof Error ? error.message : "Upload failed";
+        setError(message);
+        toast.error(message);
+        return;
+      }
 
     const xhr = new XMLHttpRequest();
     xhrRef.current = xhr;
@@ -286,6 +316,7 @@ export function VideoStudioForm({
     let lastTime = Date.now();
     xhr.upload.onprogress = (event) => {
       if (!event.lengthComputable) return;
+      if (videoFile) return;
       const now = Date.now();
       const dt = Math.max((now - lastTime) / 1000, 0.2);
       const speedBps = (event.loaded - lastLoaded) / dt;
@@ -351,6 +382,7 @@ export function VideoStudioForm({
       setError("Upload cancelled.");
     };
     xhr.send(data);
+    })();
   }
 
   if (result) {
@@ -394,10 +426,25 @@ export function VideoStudioForm({
           <Button type="button" variant="secondary" onClick={() => navigator.clipboard.writeText(absolute)}>
             <Copy /> Copy Link
           </Button>
-          <Button asChild>
-            <a href={result.url} target="_blank" rel="noreferrer">
-              <ExternalLink /> Open Link
-            </a>
+          <Button
+            type="button"
+            variant="secondary"
+            onClick={async () => {
+              if (navigator.share) {
+                await navigator.share({ title: result.title, url: absolute }).catch(() => {});
+                return;
+              }
+              await navigator.clipboard.writeText(absolute);
+              toast.success("Link copied");
+            }}
+          >
+            <Share2 /> Share Link
+          </Button>
+          <Button
+            type="button"
+            onClick={() => window.open(absolute, "_blank", "noopener,noreferrer")}
+          >
+            <ExternalLink /> Open Video
           </Button>
           <Button variant="outline" onClick={() => router.push(`/admin/videos/${result.id}`)}>
             <Pencil /> Edit Video
@@ -420,14 +467,14 @@ export function VideoStudioForm({
       className="space-y-4 pb-24"
       onSubmit={(e) => {
         e.preventDefault();
-        send("PUBLISHED");
+        send(mode === "edit" && existing?.status !== "PUBLISHED" ? "DRAFT" : "PUBLISHED");
       }}
     >
       <Section title="Media Upload">
         <VideoDropzone
           variant="hero"
           label="Drag & drop your video here"
-          hint="or click to browse files"
+          hint="or tap to choose from your gallery"
           maxBytes={maxVideoBytes}
           file={videoFile}
           meta={videoMeta}
@@ -442,7 +489,10 @@ export function VideoStudioForm({
           uploaded={uploaded}
           error={error}
           onRetry={() => send(pendingStatus)}
-          onCancel={() => xhrRef.current?.abort()}
+          onCancel={() => {
+            abortRef.current?.abort();
+            xhrRef.current?.abort();
+          }}
         />
 
         <div className="mt-4 grid gap-4 sm:grid-cols-2">
@@ -681,21 +731,23 @@ export function VideoStudioForm({
         ) : null}
       </Section>
 
-      <div className="sticky bottom-0 z-20 -mx-4 border-t border-[#2C2C30] bg-[#09090B]/95 px-4 py-3 backdrop-blur md:-mx-8 md:px-8">
-        <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-end gap-2">
-          <Button type="button" variant="outline" onClick={() => router.push("/admin/videos")}>
-            Cancel
-          </Button>
+      <div className="fixed inset-x-0 bottom-0 z-20 border-t border-[#2C2C30] bg-[#09090B]/95 px-3 pt-3 backdrop-blur md:sticky md:inset-x-auto md:-mx-8 md:px-8 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+        <div className="mx-auto flex max-w-5xl gap-2">
           <Button
             type="button"
             variant="secondary"
+            className="min-h-12 flex-1"
             disabled={busy || (mode === "create" && !videoFile)}
             onClick={() => send("DRAFT")}
           >
-            Save as Draft
+            Save Draft
           </Button>
-          <Button type="submit" disabled={!canPublish || Boolean(durationSec && previewEnd > durationSec)}>
-            {busy ? "Uploading…" : mode === "edit" && existing?.status === "PUBLISHED" ? "Save & Publish" : "Publish Video"}
+          <Button
+            type="submit"
+            className="min-h-12 flex-1"
+            disabled={!canPublish || Boolean(durationSec && previewEnd > durationSec)}
+          >
+            {busy ? "Uploading…" : mode === "edit" ? "Save Changes" : "Publish Video"}
           </Button>
         </div>
       </div>
@@ -773,7 +825,7 @@ function ToggleRow({
   onChange: (value: boolean) => void;
 }) {
   return (
-    <label className="flex items-center justify-between gap-3 text-sm">
+    <label className="flex min-h-11 items-center justify-between gap-3 text-sm">
       <span>{label}</span>
       <Switch checked={checked} onCheckedChange={onChange} />
     </label>

@@ -29,16 +29,31 @@ export function proxy(request: NextRequest) {
     }
   }
 
-  if (pathname.startsWith("/admin") && pathname !== "/admin/login") {
+  const adminPublic =
+    pathname === "/admin/login" ||
+    pathname === "/admin/offline" ||
+    pathname === "/admin/sw.js" ||
+    pathname === "/admin/manifest.webmanifest" ||
+    pathname.startsWith("/admin/icons/");
+  if (pathname.startsWith("/admin") && !adminPublic) {
     if (!request.cookies.get(ADMIN_COOKIE)?.value) {
       const url = request.nextUrl.clone();
       url.pathname = "/admin/login";
-      url.searchParams.set("next", pathname);
+      url.searchParams.set("next", pathname === "/admin/" ? "/admin" : pathname);
       const redirect = NextResponse.redirect(url);
       response.cookies.getAll().forEach((cookie) => {
         redirect.cookies.set(cookie);
       });
       return redirect;
+    }
+    if (pathname === "/admin/") {
+      const url = request.nextUrl.clone();
+      url.pathname = "/admin";
+      const rewrite = NextResponse.rewrite(url);
+      response.cookies.getAll().forEach((cookie) => {
+        rewrite.cookies.set(cookie);
+      });
+      return rewrite;
     }
   }
 

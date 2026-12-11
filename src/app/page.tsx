@@ -105,7 +105,6 @@ export default async function HomePage({
                 <BrandLogo href={null} size="hero" imgClassName="max-w-[240px] sm:max-w-[280px]" />
                 <span className="sr-only">{settings.websiteName}</span>
               </h1>
-              <p className="mt-1 text-muted-foreground">Watch a preview. Pay only for the videos you unlock.</p>
             </div>
             <form className="flex w-full gap-2 sm:max-w-sm">
               <div className="relative flex-1">

@@ -36,10 +36,10 @@ export function AdminLoginForm() {
   }
 
   return (
-    <div className="flex min-h-full items-center justify-center px-4">
+    <div className="flex min-h-dvh items-center justify-center px-4 py-10">
       <Card className="w-full max-w-md">
         <CardHeader className="space-y-4">
-          <BrandLogo href="/" size="auth" className="justify-center" imgClassName="max-w-[220px]" />
+          <BrandLogo href="/admin" size="auth" className="justify-center" imgClassName="max-w-[220px]" />
           <CardTitle>Admin login</CardTitle>
         </CardHeader>
         <CardContent>

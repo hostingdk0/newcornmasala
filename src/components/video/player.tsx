@@ -19,11 +19,23 @@ type Props = {
   posterUrl: string | null;
   unlocked: boolean;
   durationSec: number;
+  previewStartSec?: number;
+  previewDurationSec?: number;
   pricePaise: number;
   processing?: boolean;
   onPreviewPlay?: () => void;
   onUnlock?: () => void;
+  onUnlockDismiss?: () => void;
 };
+
+function clamp(value: number, min: number, max: number) {
+  return Math.min(max, Math.max(min, value));
+}
+
+function pct(part: number, whole: number) {
+  if (whole <= 0) return 0;
+  return clamp((part / whole) * 100, 0, 100);
+}
 
 export function VideoPlayer({
   previewUrl,
@@ -31,13 +43,17 @@ export function VideoPlayer({
   posterUrl,
   unlocked,
   durationSec,
+  previewStartSec = 0,
+  previewDurationSec = 0,
   pricePaise,
   processing = false,
   onPreviewPlay,
   onUnlock,
+  onUnlockDismiss,
 }: Props) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const shellRef = useRef<HTMLDivElement>(null);
+  const barRef = useRef<HTMLDivElement>(null);
   const src = unlocked ? fullUrl : previewUrl;
   const [mode, setMode] = useState<PlayerMode>(
     unlocked ? "unlocked" : src || processing ? "loading" : "unavailable",
@@ -50,9 +66,12 @@ export function VideoPlayer({
   const [portrait, setPortrait] = useState(false);
   const [aspect, setAspect] = useState("16 / 9");
   const tracked = useRef(false);
+  const dragging = useRef(false);
+  const lockedOut = useRef(false);
 
   useEffect(() => {
     tracked.current = false;
+    lockedOut.current = false;
     setCurrent(0);
     setShowPurchase(false);
     setPaused(true);
@@ -78,33 +97,125 @@ export function VideoPlayer({
     }
   }, [unlocked, src, processing]);
 
-  const displayDuration = durationSec > 0 ? durationSec : mediaDuration;
-  const barDuration = unlocked
-    ? displayDuration || mediaDuration
-    : mediaDuration || displayDuration;
-  const progress = barDuration > 0 ? Math.min(100, (current / barDuration) * 100) : 0;
+  const previewLen = mediaDuration > 0 ? mediaDuration : Math.max(0, previewDurationSec);
+  const previewStart = unlocked ? 0 : Math.max(0, previewStartSec);
+  const fullDuration = unlocked
+    ? durationSec > 0
+      ? durationSec
+      : mediaDuration
+    : Math.max(durationSec, previewStart + previewLen);
+  const previewEnd = unlocked ? fullDuration : Math.min(previewStart + previewLen, fullDuration);
+  const timelineCurrent = unlocked ? current : clamp(previewStart + current, 0, previewEnd);
+  const playedPct = pct(timelineCurrent, fullDuration);
+  const previewStartPct = pct(previewStart, fullDuration);
+  const previewWidthPct = pct(previewEnd - previewStart, fullDuration);
+  const remainingPreviewPct = pct(Math.max(0, previewEnd - timelineCurrent), fullDuration);
+  const lockedStartPct = pct(previewEnd, fullDuration);
+  const lockedWidthPct = pct(Math.max(0, fullDuration - previewEnd), fullDuration);
+  const lockedBeforePct = previewStartPct;
+  const lockCenterPct =
+    lockedWidthPct >= lockedBeforePct
+      ? lockedStartPct + lockedWidthPct / 2
+      : lockedBeforePct / 2;
+  const showLock = !unlocked && fullDuration > previewEnd + 0.05;
   const showPlayOverlay =
     paused && !showPurchase && mode !== "loading" && mode !== "unavailable";
 
-  function replayPreview() {
+  function openUnlock() {
+    lockedOut.current = true;
+    if (onUnlock) {
+      onUnlock();
+      return;
+    }
+    setShowPurchase(true);
+  }
+
+  function resumePreview(mediaTime: number, play: boolean, dismissUnlock = false) {
     const video = videoRef.current;
-    if (!video || !previewUrl || unlocked) return;
-    setShowPurchase(false);
-    video.currentTime = 0;
-    setCurrent(0);
-    setMode("playing");
-    video.play().catch(() => setMode("paused"));
+    if (!video) return;
+    if (dismissUnlock || lockedOut.current) {
+      lockedOut.current = false;
+      setShowPurchase(false);
+      onUnlockDismiss?.();
+    }
+    video.currentTime = clamp(mediaTime, 0, previewLen || video.duration || 0);
+    setCurrent(video.currentTime);
+    if (play) {
+      setMode("playing");
+      video.play().catch(() => setMode("paused"));
+    }
+  }
+
+  function replayPreview() {
+    if (!previewUrl || unlocked) return;
+    resumePreview(0, true);
+  }
+
+  function applyTimelineSeek(ratio: number, fromUserDrag: boolean) {
+    const video = videoRef.current;
+    if (!video || !src || fullDuration <= 0) return;
+    const targetFull = clamp(ratio, 0, 1) * fullDuration;
+
+    if (unlocked) {
+      video.currentTime = clamp(targetFull, 0, video.duration || fullDuration);
+      setCurrent(video.currentTime);
+      return;
+    }
+
+    if (targetFull < previewStart - 0.04 || targetFull > previewEnd + 0.04) {
+      video.currentTime = previewLen > 0 ? Math.max(previewLen - 0.05, 0) : video.currentTime;
+      setCurrent(video.currentTime);
+      video.pause();
+      openUnlock();
+      return;
+    }
+
+    const mediaTime = targetFull - previewStart;
+    const wasLockedOut = lockedOut.current;
+    resumePreview(mediaTime, wasLockedOut ? fromUserDrag : !video.paused, wasLockedOut);
+  }
+
+  function ratioFromClientX(clientX: number) {
+    const rect = barRef.current?.getBoundingClientRect();
+    if (!rect || rect.width <= 0) return 0;
+    return clamp((clientX - rect.left) / rect.width, 0, 1);
+  }
+
+  function onBarPointerDown(event: React.PointerEvent<HTMLDivElement>) {
+    if (!src) return;
+    event.preventDefault();
+    dragging.current = true;
+    event.currentTarget.setPointerCapture(event.pointerId);
+    applyTimelineSeek(ratioFromClientX(event.clientX), true);
+  }
+
+  function onBarPointerMove(event: React.PointerEvent<HTMLDivElement>) {
+    if (!dragging.current) return;
+    applyTimelineSeek(ratioFromClientX(event.clientX), true);
+  }
+
+  function onBarPointerUp(event: React.PointerEvent<HTMLDivElement>) {
+    if (!dragging.current) return;
+    dragging.current = false;
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
   }
 
   function togglePlay() {
     const video = videoRef.current;
-    if (!video || !src || showPurchase) return;
+    if (!video || !src) return;
     if (mode === "ended" && !unlocked) {
       replayPreview();
       return;
     }
-    if (video.paused) video.play().catch(() => {});
-    else video.pause();
+    if (video.paused) {
+      if (!unlocked && lockedOut.current) {
+        resumePreview(video.currentTime, true);
+        return;
+      }
+      video.play().catch(() => {});
+    } else video.pause();
   }
 
   function toggleMute() {
@@ -122,17 +233,6 @@ export function VideoPlayer({
       return;
     }
     node.requestFullscreen().catch(() => {});
-  }
-
-  function seek(event: React.MouseEvent<HTMLDivElement>) {
-    const video = videoRef.current;
-    if (!video || !src || showPurchase) return;
-    const duration = video.duration || mediaDuration;
-    if (!duration) return;
-    const rect = event.currentTarget.getBoundingClientRect();
-    const ratio = Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width));
-    video.currentTime = ratio * duration;
-    setCurrent(video.currentTime);
   }
 
   function retryLoad() {
@@ -195,13 +295,14 @@ export function VideoPlayer({
             setMode(unlocked ? "unlocked" : "paused");
           }}
           onTimeUpdate={() => {
+            if (dragging.current) return;
             setCurrent(videoRef.current?.currentTime || 0);
           }}
           onEnded={() => {
             setPaused(true);
             setMode("ended");
             setCurrent(videoRef.current?.duration || current);
-            if (!unlocked) setShowPurchase(true);
+            if (!unlocked) openUnlock();
           }}
           onError={() => {
             if (!unlocked) setMode("unavailable");
@@ -275,9 +376,9 @@ export function VideoPlayer({
         ) : null}
       </div>
 
-      <div className="mt-2 flex items-center justify-between text-[12px] text-[#A1A1AA]">
+      <div className="relative z-[90] mt-2 flex items-center justify-between text-[12px] text-[#A1A1AA]">
         <span>
-          {formatDuration(current)} / {formatDuration(displayDuration)}
+          {formatDuration(timelineCurrent)} / {formatDuration(fullDuration)}
         </span>
         <div className="flex items-center gap-2">
           <button
@@ -299,16 +400,59 @@ export function VideoPlayer({
         </div>
       </div>
       <div
+        ref={barRef}
         role="slider"
         aria-label="Seek"
         aria-valuemin={0}
-        aria-valuemax={Math.round(barDuration)}
-        aria-valuenow={Math.round(current)}
+        aria-valuemax={Math.round(fullDuration)}
+        aria-valuenow={Math.round(timelineCurrent)}
         tabIndex={0}
-        onClick={seek}
-        className="mt-1.5 h-3 w-full cursor-pointer overflow-hidden rounded-full bg-[#2C2C30]"
+        onPointerDown={onBarPointerDown}
+        onPointerMove={onBarPointerMove}
+        onPointerUp={onBarPointerUp}
+        onPointerCancel={onBarPointerUp}
+        onKeyDown={(event) => {
+          if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+          event.preventDefault();
+          const step = event.key === "ArrowRight" ? 1 : -1;
+          applyTimelineSeek((timelineCurrent + step) / Math.max(fullDuration, 1), false);
+        }}
+        className="relative z-[90] mt-1.5 h-5 w-full cursor-pointer touch-none select-none"
       >
-        <div className="h-full bg-[#FF7A00]" style={{ width: `${progress}%` }} />
+        <div className="absolute inset-x-0 top-1/2 h-1 -translate-y-1/2 overflow-visible rounded-full bg-[#1F1F23]">
+          {lockedBeforePct > 0 ? (
+            <div
+              className="absolute inset-y-0 rounded-full bg-[#3F3F46]"
+              style={{ left: 0, width: `${lockedBeforePct}%` }}
+            />
+          ) : null}
+          <div
+            className="absolute inset-y-0 rounded-full bg-[#FF7A00]/40"
+            style={{ left: `${previewStartPct}%`, width: `${previewWidthPct}%` }}
+          />
+          <div
+            className="absolute inset-y-0 rounded-full bg-[#FF7A00]"
+            style={{ left: `${previewStartPct}%`, width: `${Math.max(0, previewWidthPct - remainingPreviewPct)}%` }}
+          />
+          {lockedWidthPct > 0 ? (
+            <div
+              className="absolute inset-y-0 rounded-full bg-[#3F3F46]"
+              style={{ left: `${lockedStartPct}%`, width: `${lockedWidthPct}%` }}
+            />
+          ) : null}
+        </div>
+        {showLock ? (
+          <span
+            className="pointer-events-none absolute top-1/2 -translate-x-1/2 -translate-y-1/2 text-[#71717A]"
+            style={{ left: `${lockCenterPct}%` }}
+          >
+            <Lock className="h-3 w-3" strokeWidth={2} />
+          </span>
+        ) : null}
+        <span
+          className="pointer-events-none absolute top-1/2 h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full border border-white/80 bg-[#FF7A00] shadow-[0_0_0_1px_rgba(0,0,0,0.35)]"
+          style={{ left: `${playedPct}%` }}
+        />
       </div>
     </div>
   );

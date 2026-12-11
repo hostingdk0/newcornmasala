@@ -38,7 +38,7 @@ export default async function EditVideoPage({
   const thumb = video.assets.find((asset) => asset.kind === "THUMBNAIL");
 
   return (
-    <main className="mx-auto max-w-5xl space-y-5 p-4 md:p-8">
+    <main className="mx-auto max-w-5xl space-y-5 overflow-x-hidden p-4 pb-8 md:p-8">
       <div>
         <h1 className="text-2xl font-semibold">Edit Video</h1>
         <p className="text-sm text-muted-foreground">

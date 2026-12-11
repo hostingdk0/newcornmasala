@@ -125,6 +125,8 @@ export default async function VideoPublicPage({
             publicId={video.publicId}
             title={video.title}
             durationSec={video.durationSec}
+            previewStartSec={video.previewStartSec}
+            previewDurationSec={video.previewDurationSec}
             pricePaise={video.pricePaise}
             previewUrl={assetUrl(video.assets, "PREVIEW", 3600)}
             fullUrl={unlocked ? assetUrl(video.assets, "ORIGINAL", 120) : null}

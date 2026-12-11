@@ -51,7 +51,7 @@ type Props = {
   onCancel?: () => void;
 };
 
-const ACCEPT = "video/mp4,video/webm,video/quicktime";
+const ACCEPT = "video/*,video/mp4,video/webm,video/quicktime";
 
 export function VideoDropzone({
   variant = "hero",
@@ -202,7 +202,7 @@ export function VideoDropzone({
                     {upload.etaSec ? ` · ${formatEta(upload.etaSec)}` : ""}
                   </span>
                 </div>
-                <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-[#2C2C30]">
+                <div className="mt-1 h-2 overflow-hidden rounded-full bg-[#2C2C30]">
                   <div className="h-full bg-[#FF7A00]" style={{ width: `${upload.percent}%` }} />
                 </div>
                 {onCancel ? (

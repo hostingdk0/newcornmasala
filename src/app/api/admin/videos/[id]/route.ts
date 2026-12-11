@@ -12,6 +12,7 @@ import { processingLabel } from "@/lib/processing-label";
 import { storage } from "@/lib/storage";
 import { assetUrl } from "@/lib/video-view";
 import { ALLOWED_IMAGE_TYPES, ALLOWED_VIDEO_TYPES } from "@/lib/validation";
+import { resolveAdminVideoSource, writeIncomingFile } from "@/lib/write-incoming-file";
 
 export const maxDuration = 300;
 
@@ -81,8 +82,7 @@ export async function GET(
 async function writeTemp(file: File, suffix: string) {
   const ext = path.extname(file.name) || suffix;
   const tmp = path.join(os.tmpdir(), "masalacorn", `${Date.now()}-${Math.random().toString(16).slice(2)}${ext}`);
-  await fs.mkdir(path.dirname(tmp), { recursive: true });
-  await fs.writeFile(tmp, Buffer.from(await file.arrayBuffer()));
+  await writeIncomingFile(file, tmp);
   return tmp;
 }
 
@@ -181,7 +181,6 @@ export async function PATCH(
       if (status === "PUBLISHED") data.publishedAt = video.publishedAt || new Date();
     }
 
-    const videoFile = form.get("video") as File | null;
     const previewFile = form.get("previewFile") as File | null;
     const thumbFile = form.get("thumbnail") as File | null;
     let sourcePath: string | undefined;
@@ -189,17 +188,18 @@ export async function PATCH(
     let thumbnailSourcePath: string | undefined;
     let replaceOriginal = false;
 
-    if (videoFile && videoFile.size > 0) {
-      if (videoFile.type && !ALLOWED_VIDEO_TYPES.has(videoFile.type) && !videoFile.name.match(/\.(mp4|webm|mov|mkv)$/i)) {
+    const incoming = await resolveAdminVideoSource(form, auth.session!.sub);
+    if (incoming) {
+      if (incoming.mimeType && !ALLOWED_VIDEO_TYPES.has(incoming.mimeType) && !incoming.filename.match(/\.(mp4|webm|mov|mkv)$/i)) {
         return NextResponse.json({ error: "Unsupported video type." }, { status: 400 });
       }
-      sourcePath = await writeTemp(videoFile, ".mp4");
-      const key = `videos/${video.publicId}/original-${Date.now()}${path.extname(videoFile.name) || ".mp4"}`;
+      sourcePath = incoming.sourcePath;
+      const key = `videos/${video.publicId}/original-${Date.now()}${path.extname(incoming.filename) || ".mp4"}`;
       await storage().putObject({
         key,
         bucket: "private",
         body: await fs.readFile(sourcePath),
-        mimeType: videoFile.type || "video/mp4",
+        mimeType: incoming.mimeType || "video/mp4",
       });
       await prisma.videoAsset.deleteMany({ where: { videoId: id, kind: "ORIGINAL" } });
       await prisma.videoAsset.create({
@@ -208,8 +208,8 @@ export async function PATCH(
           kind: "ORIGINAL",
           storageKey: key,
           bucket: "private",
-          mimeType: videoFile.type || "video/mp4",
-          sizeBytes: videoFile.size,
+          mimeType: incoming.mimeType || "video/mp4",
+          sizeBytes: incoming.size,
         },
       });
       replaceOriginal = true;

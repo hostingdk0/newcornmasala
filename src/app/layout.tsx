@@ -5,6 +5,7 @@ import "./globals.css";
 import { getSettings } from "@/lib/settings";
 import { appUrl } from "@/lib/utils";
 import { BRAND_ICON_VERSION as v } from "@/lib/brand-icons";
+import { PublicPwaCleanup } from "@/components/site/public-pwa-cleanup";
 
 export const dynamic = "force-dynamic";
 
@@ -31,12 +32,6 @@ export async function generateMetadata(): Promise<Metadata> {
     robots: settings.indexingEnabled
       ? { index: true, follow: true }
       : { index: false, follow: false },
-    manifest: "/manifest.webmanifest",
-    appleWebApp: {
-      capable: true,
-      title: settings.websiteName,
-      statusBarStyle: "black-translucent",
-    },
     icons: {
       icon: [
         { url: `/favicon.ico?v=${v}`, sizes: "48x48" },
@@ -57,6 +52,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
     <html lang="en" className={`${inter.variable} h-full dark`}>
       <body className="min-h-full flex flex-col bg-background text-foreground antialiased">
         {children}
+        <PublicPwaCleanup />
         <Toaster theme="dark" position="top-center" />
       </body>
     </html>
