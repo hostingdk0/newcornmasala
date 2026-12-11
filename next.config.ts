@@ -16,6 +16,7 @@ const nextConfig: NextConfig = {
     "pg",
     "ffmpeg-static",
     "ffprobe-static",
+    "qrcode",
   ],
   outputFileTracingIncludes: {
     "/*": [

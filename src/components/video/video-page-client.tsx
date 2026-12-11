@@ -9,7 +9,7 @@ import {
   Unlock,
 } from "lucide-react";
 import { VideoPlayer } from "@/components/video/player";
-import { AuthModal } from "@/components/auth/auth-modal";
+import { PaymentModal } from "@/components/video/payment-modal";
 import { formatDurationLong, formatInrExact, formatInrFromPaise } from "@/lib/utils";
 import { toast } from "sonner";
 
@@ -33,9 +33,7 @@ type Props = {
 };
 
 export function VideoPageClient(props: Props) {
-  const [busy, setBusy] = useState(false);
-  const [authOpen, setAuthOpen] = useState(false);
-  const [loggedIn, setLoggedIn] = useState(props.loggedIn);
+  const [payOpen, setPayOpen] = useState(false);
 
   async function trackPreview() {
     fetch("/api/analytics/event", {
@@ -59,36 +57,9 @@ export function VideoPageClient(props: Props) {
     }
   }
 
-  async function startPayment() {
-    if (props.unlocked) return;
-    setBusy(true);
-    try {
-      const res = await fetch("/api/payments/orders", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ publicId: props.publicId }),
-      });
-      const data = await res.json();
-      if (res.status === 401) {
-        setAuthOpen(true);
-        setBusy(false);
-        return;
-      }
-      if (!res.ok) throw new Error(data.error || "Could not start payment");
-      window.location.href = data.redirectUrl;
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Payment failed");
-      setBusy(false);
-    }
-  }
-
   function requestUnlock() {
     if (props.unlocked) return;
-    if (!loggedIn) {
-      setAuthOpen(true);
-      return;
-    }
-    startPayment();
+    setPayOpen(true);
   }
 
   const meta = [formatDurationLong(props.durationSec), props.qualityLabel].filter(Boolean).join(" · ");
@@ -137,13 +108,10 @@ export function VideoPageClient(props: Props) {
           <button
             type="button"
             onClick={requestUnlock}
-            disabled={busy}
-            className="mt-4 flex h-12 min-h-0 w-full items-center justify-center gap-2 rounded-lg bg-[#FF7A00] text-[15px] font-bold text-white disabled:opacity-60"
+            className="mt-4 flex h-12 min-h-0 w-full items-center justify-center gap-2 rounded-lg bg-[#FF7A00] text-[15px] font-bold text-white"
           >
             <Unlock className="h-4 w-4" />
-            {busy
-              ? "Starting checkout..."
-              : `Unlock Full Video — ${formatInrFromPaise(props.pricePaise)}`}
+            Unlock Full Video — {formatInrFromPaise(props.pricePaise)}
           </button>
         ) : (
           <p className="mt-4 text-center text-[13px] font-medium text-emerald-400">
@@ -178,15 +146,15 @@ export function VideoPageClient(props: Props) {
         </p>
       ) : null}
 
-      <AuthModal
-        open={authOpen}
-        onClose={() => setAuthOpen(false)}
-        onAuthenticated={() => {
-          setLoggedIn(true);
-          setAuthOpen(false);
-          startPayment();
-        }}
-      />
+      {payOpen ? (
+        <PaymentModal
+          open
+          publicId={props.publicId}
+          fallbackTitle={props.title}
+          fallbackPricePaise={props.pricePaise}
+          onClose={() => setPayOpen(false)}
+        />
+      ) : null}
     </div>
   );
 }

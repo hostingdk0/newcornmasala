@@ -19,6 +19,10 @@ export function getEnv() {
     mediaSigningSecret: required("MEDIA_SIGNING_SECRET"),
     paymentWebhookSecret: required("PAYMENT_WEBHOOK_SECRET"),
     paymentProvider,
+    /** Merchant VPA for payable UPI QR. Override with MERCHANT_UPI_ID. */
+    merchantUpiId: (process.env.MERCHANT_UPI_ID || "samanta007@fam").trim(),
+    merchantUpiName:
+      (process.env.MERCHANT_UPI_NAME || process.env.NEXT_PUBLIC_SITE_NAME || "MasalaCorn").trim(),
     storageDriver: (process.env.STORAGE_DRIVER || "local") as "local" | "s3" | "supabase",
     supabaseUrl: process.env.SUPABASE_URL || "",
     supabaseServiceRoleKey:
