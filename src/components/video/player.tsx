@@ -47,6 +47,8 @@ export function VideoPlayer({
   const [mediaDuration, setMediaDuration] = useState(0);
   const [muted, setMuted] = useState(false);
   const [paused, setPaused] = useState(true);
+  const [portrait, setPortrait] = useState(false);
+  const [aspect, setAspect] = useState("16 / 9");
   const tracked = useRef(false);
 
   useEffect(() => {
@@ -54,6 +56,8 @@ export function VideoPlayer({
     setCurrent(0);
     setShowPurchase(false);
     setPaused(true);
+    setPortrait(false);
+    setAspect("16 / 9");
     if (unlocked) {
       setMode("unlocked");
       return;
@@ -146,7 +150,12 @@ export function VideoPlayer({
         <video
           ref={videoRef}
           key={src || "empty"}
-          className="aspect-video w-full bg-[#1C1C20] object-contain"
+          className={
+            portrait
+              ? "mx-auto h-[min(80vh,720px)] w-auto max-w-full bg-[#1C1C20] object-contain"
+              : "aspect-video w-full bg-[#1C1C20] object-contain"
+          }
+          style={portrait ? { aspectRatio: aspect } : undefined}
           poster={posterUrl || undefined}
           playsInline
           preload="metadata"
@@ -154,8 +163,15 @@ export function VideoPlayer({
           src={src || undefined}
           onClick={togglePlay}
           onLoadedMetadata={() => {
-            const duration = videoRef.current?.duration || 0;
+            const video = videoRef.current;
+            const duration = video?.duration || 0;
             setMediaDuration(Number.isFinite(duration) ? duration : 0);
+            const width = video?.videoWidth || 0;
+            const height = video?.videoHeight || 0;
+            if (width && height) {
+              setPortrait(height > width);
+              setAspect(`${width} / ${height}`);
+            }
             if (!unlocked) setMode((prev) => (prev === "playing" ? prev : "ready"));
           }}
           onCanPlay={() => {

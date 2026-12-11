@@ -4,6 +4,13 @@ import { useEffect, useState } from "react";
 import { Loader2, X } from "lucide-react";
 import { formatInrExact } from "@/lib/utils";
 
+const PAYMENT_APP_LOGOS = [
+  { name: "Google Pay", src: "/payment-apps/google-pay.svg" },
+  { name: "PhonePe", src: "/payment-apps/phonepe.svg" },
+  { name: "Paytm", src: "/payment-apps/paytm.svg" },
+  { name: "BHIM", src: "/payment-apps/bhim.svg" },
+] as const;
+
 export type CheckoutResponse = {
   publicId: number;
   title: string;
@@ -86,9 +93,6 @@ export function PaymentModal({
   const amountPaise = checkout?.amountPaise ?? fallbackPricePaise;
   const amountLabel = formatInrExact(amountPaise);
   const instruction = checkout?.instruction || "Scan using any UPI app";
-  const apps = checkout?.supportedApps?.length
-    ? checkout.supportedApps
-    : ["Google Pay", "PhonePe", "Paytm", "BHIM"];
 
   return (
     <div
@@ -144,14 +148,19 @@ export function PaymentModal({
           <p className="mt-2.5 text-center text-[13px] font-medium text-[#F4F4F5]">{instruction}</p>
           <p className="mt-0.5 text-center text-[15px] font-bold text-white">Pay {amountLabel}</p>
 
-          <div className="mt-2.5 flex flex-wrap items-center justify-center gap-1.5">
-            {apps.map((app) => (
-              <span
-                key={app}
-                className="rounded-full border border-[#3F3F46] px-2.5 py-0.5 text-[11px] font-medium text-[#D4D4D8]"
+          <div className="mt-2.5 flex items-center justify-center gap-1.5 sm:gap-2">
+            {PAYMENT_APP_LOGOS.map((app) => (
+              <div
+                key={app.name}
+                className="flex h-8 w-[4.15rem] shrink-0 items-center justify-center rounded-lg bg-white px-1.5 sm:h-9 sm:w-[4.6rem]"
               >
-                {app}
-              </span>
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={app.src}
+                  alt={app.name}
+                  className="h-[18px] w-auto max-w-full object-contain sm:h-5"
+                />
+              </div>
             ))}
           </div>
 

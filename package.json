@@ -18,7 +18,8 @@
     "db:seed": "tsx prisma/seed.ts",
     "db:reset": "prisma migrate reset --force",
     "setup": "node scripts/postgres.mjs start && prisma migrate dev --name init && tsx prisma/seed.ts",
-    "admin:create": "tsx scripts/create-admin.ts"
+    "admin:create": "tsx scripts/create-admin.ts",
+    "demo:ingest": "tsx --env-file=.env.local scripts/ingest-demo-videos.ts"
   },
   "prisma": {
     "seed": "tsx prisma/seed.ts"

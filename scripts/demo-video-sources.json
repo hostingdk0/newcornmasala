@@ -1,0 +1,67 @@
+[
+  {
+    "title": "Demo Video 01",
+    "orientation": "vertical",
+    "priceRupees": 9,
+    "previewDurationSec": 5,
+    "pexelsId": 10450123,
+    "sourceTitle": "Ocean Waves Breaking on the Shore",
+    "creator": "Danny Tirmizi",
+    "pageUrl": "https://www.pexels.com/video/ocean-waves-breaking-on-the-shore-10450123/",
+    "fileUrl": "https://videos.pexels.com/video-files/10450123/10450123-hd_1080_1920_30fps.mp4",
+    "licence": "Pexels License (https://www.pexels.com/license/)",
+    "localFile": "v-ocean-10450123.mp4"
+  },
+  {
+    "title": "Demo Video 02",
+    "orientation": "horizontal",
+    "priceRupees": 19,
+    "previewDurationSec": 10,
+    "pexelsId": 3784890,
+    "sourceTitle": "Woman Walking In The Farm",
+    "creator": "Pexels",
+    "pageUrl": "https://www.pexels.com/video/woman-walking-in-the-farm-3784890/",
+    "fileUrl": "https://videos.pexels.com/video-files/3784890/3784890-hd_1920_1080_24fps.mp4",
+    "licence": "Pexels License (https://www.pexels.com/license/)",
+    "localFile": "h-farm-3784890.mp4"
+  },
+  {
+    "title": "Demo Video 03",
+    "orientation": "vertical",
+    "priceRupees": 29,
+    "previewDurationSec": 8,
+    "pexelsId": 15453549,
+    "sourceTitle": "High Angle View of Heavy Traffic in the City of Semarang, Indonesia",
+    "creator": "Asmari dotsemarang",
+    "pageUrl": "https://www.pexels.com/video/high-angle-view-of-heavy-traffic-in-the-city-of-semarang-indonesia-15453549/",
+    "fileUrl": "https://videos.pexels.com/video-files/15453549/15453549-hd_1080_1920_30fps.mp4",
+    "licence": "Pexels License (https://www.pexels.com/license/)",
+    "localFile": "v-city-15453549.mp4"
+  },
+  {
+    "title": "Demo Video 04",
+    "orientation": "horizontal",
+    "priceRupees": 9,
+    "previewDurationSec": 15,
+    "pexelsId": 1550080,
+    "sourceTitle": "A Rocky Coast",
+    "creator": "Tom Fisk",
+    "pageUrl": "https://www.pexels.com/video/a-rocky-coast-1550080/",
+    "fileUrl": "https://videos.pexels.com/video-files/1550080/1550080-hd_1920_1080_30fps.mp4",
+    "licence": "Pexels License (https://www.pexels.com/license/)",
+    "localFile": "h-1550080.mp4"
+  },
+  {
+    "title": "Demo Video 05",
+    "orientation": "vertical",
+    "priceRupees": 49,
+    "previewDurationSec": 5,
+    "pexelsId": 19932413,
+    "sourceTitle": "Nighttime Rush: Timelapse of Cars in Motion After Dark",
+    "creator": "Tahamie Farooqui",
+    "pageUrl": "https://www.pexels.com/video/nighttime-rush-timelapse-of-cars-in-motion-after-dark-19932413/",
+    "fileUrl": "https://videos.pexels.com/video-files/19932413/19932413-hd_1080_1920_30fps.mp4",
+    "licence": "Pexels License (https://www.pexels.com/license/)",
+    "localFile": "v-nightcars-19932413.mp4"
+  }
+]
