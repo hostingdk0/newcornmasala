@@ -22,6 +22,7 @@ const nextConfig: NextConfig = {
     "/*": [
       "./node_modules/ffmpeg-static/**/*",
       "./node_modules/ffprobe-static/**/*",
+      "./content/demo-videos/**/*",
     ],
   },
   experimental: {

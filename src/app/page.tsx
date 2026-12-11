@@ -7,6 +7,7 @@ import { toCard } from "@/lib/video-view";
 import { Search } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { BrandLogo } from "@/components/site/wordmark";
+import { ensureDemoVideos } from "@/lib/ensure-demo-videos";
 
 export const dynamic = "force-dynamic";
 
@@ -55,6 +56,8 @@ export default async function HomePage({
   if (!isDatabaseEnabled() || settings.homepageMode === "landing") {
     return <Landing name={settings.websiteName} />;
   }
+
+  await ensureDemoVideos();
 
   const params = await searchParams;
   const q = typeof params.q === "string" ? params.q.trim() : "";
