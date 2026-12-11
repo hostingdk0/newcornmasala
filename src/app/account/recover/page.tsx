@@ -4,6 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { Input } from "@/components/ui/input";
 import { toast } from "sonner";
+import { BrandLogo } from "@/components/site/wordmark";
 
 export default function RecoverPage() {
   const [username, setUsername] = useState("");
@@ -30,6 +31,7 @@ export default function RecoverPage() {
 
   return (
     <div className="mx-auto max-w-md rounded-2xl bg-[#1C1C20] p-6">
+      <BrandLogo href="/" size="auth" className="mb-5 justify-center" imgClassName="max-w-[220px]" />
       <h1 className="text-xl font-bold">Account recovery</h1>
       <p className="mt-2 text-sm text-[#A1A1AA]">
         Enter your username and one unused recovery code. Email and mobile recovery are not available.

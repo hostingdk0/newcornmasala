@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { BrandLogo } from "@/components/site/wordmark";
 
 export function AdminLoginForm() {
   const router = useRouter();
@@ -37,7 +38,8 @@ export function AdminLoginForm() {
   return (
     <div className="flex min-h-full items-center justify-center px-4">
       <Card className="w-full max-w-md">
-        <CardHeader>
+        <CardHeader className="space-y-4">
+          <BrandLogo href="/" size="auth" className="justify-center" imgClassName="max-w-[220px]" />
           <CardTitle>Admin login</CardTitle>
         </CardHeader>
         <CardContent>

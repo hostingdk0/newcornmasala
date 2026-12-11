@@ -5,6 +5,7 @@ import { X } from "lucide-react";
 import { PasswordField } from "@/components/auth/password-field";
 import { Input } from "@/components/ui/input";
 import { toast } from "sonner";
+import { BrandLogo } from "@/components/site/wordmark";
 
 type Tab = "login" | "register";
 
@@ -65,6 +66,7 @@ export function AuthModal({ open, onClose, onAuthenticated }: Props) {
         >
           <X className="h-4 w-4" />
         </button>
+        <BrandLogo href={null} size="compact" className="mb-4 pr-8" imgClassName="max-w-[168px]" />
         {recoveryCodes ? (
           <div>
             <h2 className="pr-8 text-[18px] font-bold text-white">Save these recovery codes</h2>

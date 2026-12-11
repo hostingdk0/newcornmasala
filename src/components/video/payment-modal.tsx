@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { Loader2, X } from "lucide-react";
 import { formatInrExact } from "@/lib/utils";
+import { BrandLogo } from "@/components/site/wordmark";
 
 const PAYMENT_APP_LOGOS = [
   { name: "Google Pay", src: "/payment-apps/google-pay.svg" },
@@ -115,7 +116,8 @@ export function PaymentModal({
           >
             <X className="h-4 w-4" />
           </button>
-          <h2 id="payment-modal-title" className="text-[17px] font-bold text-white">
+          <BrandLogo href={null} size="compact" imgClassName="max-w-[168px]" />
+          <h2 id="payment-modal-title" className="mt-3 text-[17px] font-bold text-white">
             Unlock Full Video
           </h2>
           <p className="mt-1 line-clamp-2 text-[13px] leading-snug text-[#A1A1AA]">{title}</p>

@@ -6,6 +6,7 @@ import { getSettings } from "@/lib/settings";
 import { toCard } from "@/lib/video-view";
 import { Search } from "lucide-react";
 import { Input } from "@/components/ui/input";
+import { BrandLogo } from "@/components/site/wordmark";
 
 export const dynamic = "force-dynamic";
 
@@ -15,7 +16,10 @@ function Landing({ name }: { name: string }) {
       <SiteHeader />
       <main className="mx-auto flex w-full max-w-xl flex-1 flex-col items-center justify-center px-4 py-24 text-center">
         <p className="text-sm uppercase tracking-[0.2em] text-primary">Pay per video</p>
-        <h1 className="mt-4 text-5xl font-semibold tracking-tight">{name}</h1>
+        <h1 className="mt-4 flex justify-center">
+          <BrandLogo href={null} size="hero" imgClassName="max-w-[280px] sm:max-w-[340px] h-14 sm:h-16" />
+          <span className="sr-only">{name}</span>
+        </h1>
         <p className="mt-4 text-muted-foreground">
           Watch a short preview. Unlock the full video when you want it.
         </p>
@@ -34,7 +38,10 @@ export default async function HomePage({
       <div className="flex min-h-full flex-col">
         <SiteHeader />
         <main className="mx-auto flex max-w-lg flex-1 flex-col justify-center px-4 py-24 text-center">
-          <h1 className="text-3xl font-semibold">{settings.websiteName}</h1>
+          <h1 className="flex justify-center">
+            <BrandLogo href={null} size="hero" imgClassName="max-w-[260px]" />
+            <span className="sr-only">{settings.websiteName}</span>
+          </h1>
           <p className="mt-3 text-muted-foreground">
             The site is temporarily under maintenance. Individual video links remain available to
             purchasers when they reopen.
@@ -91,7 +98,10 @@ export default async function HomePage({
         <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-8">
           <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
             <div>
-              <h1 className="text-3xl font-semibold tracking-tight">{settings.websiteName}</h1>
+              <h1>
+                <BrandLogo href={null} size="hero" imgClassName="max-w-[240px] sm:max-w-[280px]" />
+                <span className="sr-only">{settings.websiteName}</span>
+              </h1>
               <p className="mt-1 text-muted-foreground">Watch a preview. Pay only for the videos you unlock.</p>
             </div>
             <form className="flex w-full gap-2 sm:max-w-sm">

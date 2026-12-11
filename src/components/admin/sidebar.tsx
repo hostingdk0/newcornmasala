@@ -12,6 +12,7 @@ import {
   Video,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { BrandLogo } from "@/components/site/wordmark";
 
 const links = [
   { href: "/admin", label: "Dashboard", icon: LayoutDashboard },
@@ -26,9 +27,8 @@ export function AdminSidebar() {
   const pathname = usePathname();
   return (
     <aside className="flex w-full flex-col border-b border-border bg-card md:h-screen md:w-60 md:border-r md:border-b-0">
-      <div className="flex h-14 items-center gap-2 px-4 text-lg font-semibold">
-        <span className="h-2.5 w-2.5 rounded-full bg-primary" />
-        MasalaCorn
+      <div className="flex h-14 items-center px-3">
+        <BrandLogo href="/admin" size="admin" imgClassName="max-w-[168px] sm:max-w-[176px]" />
       </div>
       <nav className="flex gap-1 overflow-x-auto p-2 md:flex-1 md:flex-col">
         {links.map((link) => {

@@ -6,6 +6,7 @@ import Link from "next/link";
 import { Input } from "@/components/ui/input";
 import { PasswordField } from "@/components/auth/password-field";
 import { toast } from "sonner";
+import { BrandLogo } from "@/components/site/wordmark";
 
 export function AccountLoginForm() {
   const search = useSearchParams();
@@ -71,6 +72,7 @@ export function AccountLoginForm() {
 
   return (
     <div className="mx-auto max-w-md rounded-2xl bg-[#1C1C20] p-6">
+      <BrandLogo href="/" size="auth" className="mb-5 justify-center" imgClassName="max-w-[220px]" />
       <div className="mb-4 flex gap-2 border-b border-[#2C2C30]">
         <button
           type="button"

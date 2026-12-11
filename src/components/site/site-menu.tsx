@@ -51,7 +51,7 @@ export function SiteMenu({ websiteName, loggedIn, compact }: Props) {
       <div
         className={`mx-auto flex h-12 items-center justify-between px-4 ${compact ? "max-w-[760px]" : "max-w-6xl h-14"}`}
       >
-        <Wordmark name={websiteName} />
+        <Wordmark name={websiteName} compact={compact} />
         <button
           type="button"
           aria-label={open ? "Close menu" : "Open menu"}
