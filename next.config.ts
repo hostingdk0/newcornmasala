@@ -44,6 +44,14 @@ const nextConfig: NextConfig = {
         source: "/admin/manifest.webmanifest",
         headers: [{ key: "Cache-Control", value: "no-cache" }],
       },
+      {
+        source: "/api/media/:path*",
+        headers: [
+          { key: "Accept-Ranges", value: "bytes" },
+          { key: "X-Content-Type-Options", value: "nosniff" },
+          { key: "Cache-Control", value: "public, max-age=3600, no-transform" },
+        ],
+      },
     ];
   },
   turbopack: {

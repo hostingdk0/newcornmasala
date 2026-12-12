@@ -27,7 +27,29 @@ function isDemoVideo(video: {
   return false;
 }
 
+async function purgeDemoCategories() {
+  const already = await prisma.auditLog.findFirst({ where: { action: "DEMO_CATEGORY_PURGE" } }).catch(() => null);
+  if (already) return;
+  for (const slug of DEMO_CATEGORY_SLUGS) {
+    const category = await prisma.category.findUnique({ where: { slug } }).catch(() => null);
+    if (!category) continue;
+    await prisma.video.updateMany({
+      where: { categoryId: category.id },
+      data: { categoryId: null },
+    });
+    await prisma.category.delete({ where: { id: category.id } }).catch(() => {});
+  }
+  await prisma.auditLog.create({
+    data: {
+      action: "DEMO_CATEGORY_PURGE",
+      entityType: "Category",
+      metadata: { slugs: DEMO_CATEGORY_SLUGS },
+    },
+  });
+}
+
 export async function purgeDemoContent() {
+  await purgeDemoCategories().catch(() => {});
   const already = await prisma.auditLog.findFirst({ where: { action: "DEMO_PURGE" } }).catch(() => null);
   if (already) return { removedVideos: 0, skipped: true };
 
@@ -69,16 +91,6 @@ export async function purgeDemoContent() {
     }
     await prisma.video.delete({ where: { id: video.id } }).catch(() => {});
     await releaseVideoFromPublicId(video.publicId).catch(() => {});
-  }
-
-  for (const slug of DEMO_CATEGORY_SLUGS) {
-    const category = await prisma.category.findUnique({ where: { slug } }).catch(() => null);
-    if (!category) continue;
-    await prisma.video.updateMany({
-      where: { categoryId: category.id },
-      data: { categoryId: null },
-    });
-    await prisma.category.delete({ where: { id: category.id } }).catch(() => {});
   }
 
   await prisma.auditLog.create({

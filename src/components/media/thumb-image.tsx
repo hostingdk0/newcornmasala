@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { cn } from "@/lib/utils";
 
 type Props = {
@@ -13,6 +13,11 @@ type Props = {
 export function ThumbImage({ src, alt, className, imgClassName }: Props) {
   const [failed, setFailed] = useState(false);
   const [loaded, setLoaded] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+    setLoaded(false);
+  }, [src]);
 
   return (
     <div className={cn("relative overflow-hidden bg-[#1C1C20]", className)}>

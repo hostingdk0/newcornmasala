@@ -325,3 +325,27 @@ export function startBackgroundProcessing(
     });
   }, 25);
 }
+
+export async function repairMissingThumbnails() {
+  const videos = await prisma.video.findMany({ include: { assets: true } });
+  let queued = 0;
+  for (const video of videos) {
+    const hasThumb = video.assets.some((asset) => asset.kind === "THUMBNAIL");
+    const hasPreview = video.assets.some((asset) => asset.kind === "PREVIEW");
+    const hasOriginal = video.assets.some((asset) => asset.kind === "ORIGINAL");
+    if (!hasOriginal) continue;
+    if (hasThumb && hasPreview) continue;
+    if (video.processingStatus === "PROCESSING" || video.processingStatus === "UPLOADING") continue;
+    queued += 1;
+    setTimeout(() => {
+      processVideoAssets(video.id, {
+        generatePreviewFromOriginal: !hasPreview,
+        generateThumbnailOptions: true,
+        generateThumbnailFromOriginal: true,
+      }).catch((error) => {
+        console.error("Thumbnail repair failed", video.id, error);
+      });
+    }, queued * 1500);
+  }
+  return { queued };
+}

@@ -76,7 +76,7 @@ export function SettingsForm({ settings }: { settings: WebsiteSettings }) {
           <select
             name="homepageMode"
             defaultValue={settings.homepageMode}
-            className="h-11 w-full rounded-lg border border-input bg-[#0c0c0e] px-3 text-sm"
+            className="h-11 w-full rounded-lg border border-input bg-[#0c0c0e] px-3 text-base md:text-sm"
           >
             <option value="catalogue">Public catalogue</option>
             <option value="landing">Minimal landing (no catalogue)</option>

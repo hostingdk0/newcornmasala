@@ -32,6 +32,8 @@ type Props = {
   purchased?: boolean;
   loggedIn: boolean;
   processing?: boolean;
+  width?: number;
+  height?: number;
 };
 
 export function VideoPageClient(props: Props) {
@@ -78,6 +80,8 @@ export function VideoPageClient(props: Props) {
         previewDurationSec={props.previewDurationSec}
         pricePaise={props.pricePaise}
         processing={props.processing}
+        width={props.width}
+        height={props.height}
         onPreviewPlay={trackPreview}
         onUnlock={requestUnlock}
         onUnlockDismiss={() => setPayOpen(false)}

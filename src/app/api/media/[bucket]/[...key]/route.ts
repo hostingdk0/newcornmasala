@@ -3,6 +3,8 @@ import { mimeFromKey, storage, verifyMediaToken } from "@/lib/storage";
 
 export const runtime = "nodejs";
 
+const MAX_BUFFER_BYTES = 80 * 1024 * 1024;
+
 function corsHeaders() {
   const headers = new Headers();
   headers.set("Access-Control-Allow-Origin", "*");
@@ -12,6 +14,9 @@ function corsHeaders() {
     "Access-Control-Expose-Headers",
     "Accept-Ranges, Content-Length, Content-Range, Content-Type",
   );
+  headers.set("Accept-Ranges", "bytes");
+  headers.set("X-Content-Type-Options", "nosniff");
+  headers.set("Cross-Origin-Resource-Policy", "cross-origin");
   return headers;
 }
 
@@ -22,6 +27,37 @@ function mediaKey(key: string | string[]) {
     .join("/")
     .replace(/\\/g, "/")
     .replace(/^\/+/, "");
+}
+
+function parseRangeHeader(header: string | null) {
+  if (!header) return null;
+  const match = /bytes=(\d*)-(\d*)/.exec(header);
+  if (!match) return null;
+  const start = match[1] ? Number(match[1]) : 0;
+  const end = match[2] ? Number(match[2]) : undefined;
+  if (!Number.isFinite(start) || start < 0) return "invalid" as const;
+  if (end != null && (!Number.isFinite(end) || end < start)) return "invalid" as const;
+  return { start, end };
+}
+
+async function collectBuffer(stream: ReadableStream | NodeJS.ReadableStream): Promise<Buffer> {
+  if (Buffer.isBuffer(stream)) return stream;
+  const web = stream as ReadableStream<Uint8Array>;
+  if (typeof web.getReader === "function") {
+    const reader = web.getReader();
+    const chunks: Uint8Array[] = [];
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value) chunks.push(value);
+    }
+    return Buffer.concat(chunks.map((chunk) => Buffer.from(chunk)));
+  }
+  const chunks: Buffer[] = [];
+  for await (const chunk of stream as AsyncIterable<Buffer | Uint8Array | string>) {
+    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+  }
+  return Buffer.concat(chunks);
 }
 
 async function serve(
@@ -50,41 +86,49 @@ async function serve(
     return new Response("Unauthorized", { status: 401, headers: corsHeaders() });
   }
 
-  const range = request.headers.get("range");
-  let rangeSpec: { start: number; end?: number } | undefined;
-  if (range && method === "GET") {
-    const match = /bytes=(\d+)-(\d+)?/.exec(range);
-    if (match) {
-      rangeSpec = { start: Number(match[1]), end: match[2] ? Number(match[2]) : undefined };
+  const rangeHeader = parseRangeHeader(request.headers.get("range"));
+  if (rangeHeader === "invalid") {
+    const headers = corsHeaders();
+    return new Response("Range Not Satisfiable", { status: 416, headers });
+  }
+
+  try {
+    const obj = await storage().getObjectStream({
+      key: decodedKey,
+      bucket,
+      range: rangeHeader || undefined,
+    });
+    const mime = mimeFromKey(decodedKey, obj.mimeType || "application/octet-stream");
+    const headers = corsHeaders();
+    headers.set("Content-Type", mime);
+    headers.set(
+      "Cache-Control",
+      bucket === "private"
+        ? "private, no-store, no-transform"
+        : "public, max-age=3600, no-transform",
+    );
+    if (downloadName) {
+      headers.set("Content-Disposition", `attachment; filename="${downloadName}"`);
+    } else if (mime.startsWith("video/") || mime.startsWith("image/")) {
+      headers.set("Content-Disposition", "inline");
     }
-  }
 
-  const obj = await storage().getObjectStream({
-    key: decodedKey,
-    bucket,
-    range: rangeSpec,
-  });
-
-  const mime = mimeFromKey(decodedKey, obj.mimeType || "application/octet-stream");
-  const headers = corsHeaders();
-  headers.set("Content-Type", mime);
-  headers.set("Accept-Ranges", "bytes");
-  headers.set(
-    "Cache-Control",
-    bucket === "private" ? "private, no-store" : "public, max-age=3600",
-  );
-  if (downloadName) {
-    headers.set("Content-Disposition", `attachment; filename="${downloadName}"`);
-  }
-  if (rangeSpec) {
-    headers.set("Content-Range", `bytes ${obj.start}-${obj.end}/${obj.total}`);
+    const partial = Boolean(rangeHeader);
+    if (partial) {
+      headers.set("Content-Range", `bytes ${obj.start}-${obj.end}/${obj.total}`);
+    }
     headers.set("Content-Length", String(obj.sizeBytes));
-    if (method === "HEAD") return new Response(null, { status: 206, headers });
-    return new Response(obj.stream as BodyInit, { status: 206, headers });
+    const status = partial ? 206 : 200;
+    if (method === "HEAD") return new Response(null, { status, headers });
+
+    if (obj.sizeBytes <= MAX_BUFFER_BYTES) {
+      const body = await collectBuffer(obj.stream);
+      return new Response(Uint8Array.from(body), { status, headers });
+    }
+    return new Response(obj.stream as BodyInit, { status, headers });
+  } catch {
+    return new Response("Not found", { status: 404, headers: corsHeaders() });
   }
-  headers.set("Content-Length", String(obj.total));
-  if (method === "HEAD") return new Response(null, { status: 200, headers });
-  return new Response(obj.stream as BodyInit, { status: 200, headers });
 }
 
 export async function OPTIONS() {

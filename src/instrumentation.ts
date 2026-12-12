@@ -5,6 +5,8 @@ export async function register() {
     if (!isDatabaseEnabled()) return;
     const { purgeDemoContent } = await import("@/lib/purge-demo");
     await purgeDemoContent();
+    const { repairMissingThumbnails } = await import("@/lib/video-process");
+    await repairMissingThumbnails();
   } catch (error) {
     console.warn("Demo purge skipped", error);
   }

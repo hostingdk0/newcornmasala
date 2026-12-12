@@ -145,6 +145,8 @@ export default async function VideoPublicPage({
               video.processingStatus === "PENDING" ||
               video.processingStatus === "UPLOADING"
             }
+            width={video.width}
+            height={video.height}
           />
         </div>
         {settings.showRelatedVideos && related.length > 0 ? (

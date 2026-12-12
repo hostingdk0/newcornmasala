@@ -23,6 +23,8 @@ type Props = {
   previewDurationSec?: number;
   pricePaise: number;
   processing?: boolean;
+  width?: number;
+  height?: number;
   onPreviewPlay?: () => void;
   onUnlock?: () => void;
   onUnlockDismiss?: () => void;
@@ -47,6 +49,8 @@ export function VideoPlayer({
   previewDurationSec = 0,
   pricePaise,
   processing = false,
+  width = 0,
+  height = 0,
   onPreviewPlay,
   onUnlock,
   onUnlockDismiss,
@@ -63,8 +67,9 @@ export function VideoPlayer({
   const [mediaDuration, setMediaDuration] = useState(0);
   const [muted, setMuted] = useState(false);
   const [paused, setPaused] = useState(true);
-  const [portrait, setPortrait] = useState(false);
-  const [aspect, setAspect] = useState("16 / 9");
+  const [portrait, setPortrait] = useState(height > width && width > 0);
+  const [aspect, setAspect] = useState(width && height ? `${width} / ${height}` : "16 / 9");
+  const [loadError, setLoadError] = useState<string | null>(null);
   const tracked = useRef(false);
   const dragging = useRef(false);
   const lockedOut = useRef(false);
@@ -75,8 +80,9 @@ export function VideoPlayer({
     setCurrent(0);
     setShowPurchase(false);
     setPaused(true);
-    setPortrait(false);
-    setAspect("16 / 9");
+    setPortrait(height > width && width > 0);
+    setAspect(width && height ? `${width} / ${height}` : "16 / 9");
+    setLoadError(null);
     if (unlocked) {
       setMode("unlocked");
       return;
@@ -95,7 +101,7 @@ export function VideoPlayer({
       setMediaDuration(0);
       setMode("loading");
     }
-  }, [unlocked, src, processing]);
+  }, [unlocked, src, processing, width, height]);
 
   const previewLen = mediaDuration > 0 ? mediaDuration : Math.max(0, previewDurationSec);
   const previewStart = unlocked ? 0 : Math.max(0, previewStartSec);
@@ -211,7 +217,15 @@ export function VideoPlayer({
         resumePreview(video.currentTime, true);
         return;
       }
-      video.play().catch(() => {});
+      const play = video.play();
+      if (play && typeof play.catch === "function") {
+        play.catch((error: unknown) => {
+          const message = error instanceof Error ? error.message : "Playback failed";
+          if (/NotAllowedError|interact/i.test(String(message))) return;
+          setLoadError(message);
+          setMode("unavailable");
+        });
+      }
     } else video.pause();
   }
 
@@ -223,13 +237,20 @@ export function VideoPlayer({
   }
 
   function toggleFullscreen() {
+    const video = videoRef.current as (HTMLVideoElement & { webkitEnterFullscreen?: () => void }) | null;
+    if (video?.webkitEnterFullscreen && !document.fullscreenEnabled) {
+      video.webkitEnterFullscreen();
+      return;
+    }
     const node = shellRef.current;
     if (!node) return;
     if (document.fullscreenElement) {
       document.exitFullscreen().catch(() => {});
       return;
     }
-    node.requestFullscreen().catch(() => {});
+    node.requestFullscreen().catch(() => {
+      video?.webkitEnterFullscreen?.();
+    });
   }
 
   function retryLoad() {
@@ -247,17 +268,19 @@ export function VideoPlayer({
         <video
           ref={videoRef}
           key={src || "empty"}
+          src={src || undefined}
           className={
             portrait
               ? "mx-auto h-[min(80vh,720px)] w-auto max-w-full bg-[#1C1C20] object-contain"
               : "aspect-video w-full bg-[#1C1C20] object-contain"
           }
-          style={portrait ? { aspectRatio: aspect } : undefined}
+          style={{ aspectRatio: aspect }}
           poster={posterUrl || undefined}
           playsInline
-          preload="auto"
-          {...{ "webkit-playsinline": "true", "x-webkit-airplay": "allow" }}
+          preload="metadata"
           controls={false}
+          disablePictureInPicture
+          {...{ "webkit-playsinline": "true", "x-webkit-airplay": "allow" }}
           onClick={togglePlay}
           onLoadedMetadata={() => {
             const video = videoRef.current;
@@ -302,11 +325,20 @@ export function VideoPlayer({
             if (!unlocked) openUnlock();
           }}
           onError={() => {
+            const mediaError = videoRef.current?.error;
+            const detail =
+              mediaError?.message ||
+              (mediaError?.code === 4
+                ? "This preview is not in a format this browser can play."
+                : mediaError?.code === 3
+                  ? "The preview file is damaged or could not be decoded."
+                  : mediaError?.code === 2
+                    ? "The preview could not be downloaded. Check the connection and try again."
+                    : "Unable to load preview.");
+            setLoadError(detail);
             if (!unlocked) setMode("unavailable");
           }}
-        >
-          {src ? <source src={src} type="video/mp4" /> : null}
-        </video>
+        />
         {posterUrl && paused && mode !== "playing" && mode !== "unlocked" ? (
           // eslint-disable-next-line @next/next/no-img-element
           <img
@@ -325,6 +357,7 @@ export function VideoPlayer({
         {!unlocked && mode === "unavailable" ? (
           <div className="absolute inset-0 flex flex-col items-center justify-center bg-[#1C1C20] px-6 text-center">
             <p className="text-[16px] font-bold text-[#F4F4F5]">Unable to load preview. Please try again.</p>
+            {loadError ? <p className="mt-2 max-w-sm text-[13px] text-[#A1A1AA]">{loadError}</p> : null}
             <button
               type="button"
               onClick={retryLoad}

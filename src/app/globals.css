@@ -60,10 +60,12 @@ body {
   text-size-adjust: 100%;
 }
 
-.admin-app input,
-.admin-app textarea,
-.admin-app select {
-  font-size: 16px;
+@media (max-width: 767px) {
+  .admin-app input,
+  .admin-app textarea,
+  .admin-app select {
+    font-size: 16px !important;
+  }
 }
 
 body {

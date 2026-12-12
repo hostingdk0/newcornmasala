@@ -57,7 +57,7 @@ export default async function TransactionsPage({
       </div>
       <form className="flex flex-wrap gap-2">
         <Input name="q" defaultValue={q} placeholder="Order, transaction, title" className="max-w-sm" />
-        <select name="status" defaultValue={status} className="h-11 rounded-lg border border-input bg-[#0c0c0e] px-3 text-sm">
+        <select name="status" defaultValue={status} className="h-11 rounded-lg border border-input bg-[#0c0c0e] px-3 text-base md:text-sm">
           <option value="">All</option>
           <option value="PENDING">Pending</option>
           <option value="SUCCESS">Successful</option>
