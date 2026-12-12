@@ -1,5 +1,11 @@
 export async function register() {
   if (process.env.NEXT_RUNTIME === "edge") return;
-  const { ensureDemoVideos } = await import("@/lib/ensure-demo-videos");
-  await ensureDemoVideos();
+  try {
+    const { isDatabaseEnabled } = await import("@/lib/db");
+    if (!isDatabaseEnabled()) return;
+    const { purgeDemoContent } = await import("@/lib/purge-demo");
+    await purgeDemoContent();
+  } catch (error) {
+    console.warn("Demo purge skipped", error);
+  }
 }

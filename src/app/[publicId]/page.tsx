@@ -13,7 +13,6 @@ import { trackEvent } from "@/lib/analytics";
 import { appUrl } from "@/lib/utils";
 import { prisma } from "@/lib/db";
 import { getEnv } from "@/lib/env";
-import { ensureDemoVideos } from "@/lib/ensure-demo-videos";
 
 export const dynamic = "force-dynamic";
 
@@ -23,7 +22,6 @@ export async function generateMetadata({
   const { publicId: raw } = await params;
   const publicId = parsePublicId(raw);
   if (!publicId) return { title: "Unavailable" };
-  await ensureDemoVideos();
   const video = await getPublishedVideo(publicId);
   if (!video) return { title: "Unavailable", robots: { index: false, follow: false } };
   const thumb = assetUrl(video.assets, "THUMBNAIL", 86400);
@@ -58,7 +56,6 @@ export default async function VideoPublicPage({
   const { publicId: raw } = await params;
   const publicId = parsePublicId(raw);
   if (!publicId) notFound();
-  await ensureDemoVideos();
   const video = await getPublishedVideo(publicId);
   if (!video) notFound();
   const hasPreview = video.assets.some((asset) => asset.kind === "PREVIEW");
@@ -104,7 +101,7 @@ export default async function VideoPublicPage({
               id: { notIn: [video.id, ...assigned.map((v) => v.id)] },
             },
             include: { assets: true, category: true },
-            orderBy: { publishedAt: "desc" },
+            orderBy: [{ publishedAt: "desc" }, { publicId: "desc" }],
             take: 24,
           });
     related = [...assigned, ...extras].slice(0, 24).map((item) => ({

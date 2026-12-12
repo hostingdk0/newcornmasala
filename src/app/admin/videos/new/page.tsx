@@ -13,7 +13,13 @@ export default async function NewVideoPage() {
   await requireAdmin();
   const env = getEnv();
   const [categories, settings, nextPublicId] = await Promise.all([
-    withDb(() => prisma.category.findMany({ orderBy: { name: "asc" } }), []),
+    withDb(
+      () =>
+        prisma.category.findMany({
+          orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
+        }),
+      [],
+    ),
     getSettings(),
     withDb(() => peekNextPublicId(), 1000),
   ]);

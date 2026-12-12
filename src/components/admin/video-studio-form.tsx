@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
+  Check,
   Copy,
   ExternalLink,
   ListVideo,
@@ -29,7 +30,9 @@ import type { ImageMeta, VideoMeta } from "@/lib/media-meta";
 import { toast } from "sonner";
 import { uploadFileInChunks } from "@/lib/chunked-upload";
 
-type Category = { id: string; name: string };
+type Category = { id: string; name: string; active?: boolean };
+
+type ThumbnailOption = { id: string; atSec: number; url: string };
 
 export type StudioExisting = {
   id: string;
@@ -51,6 +54,8 @@ export type StudioExisting = {
   processingError: string | null;
   durationSec: number;
   thumbnailUrl: string | null;
+  thumbnailOptions?: ThumbnailOption[];
+  selectedOptionId?: string | null;
   previewUrl: string | null;
   originalUrl: string | null;
   originalName: string | null;
@@ -158,6 +163,8 @@ export function VideoStudioForm({
   const [processingProgress, setProcessingProgress] = useState(existing?.processingProgress || 0);
   const [processingError, setProcessingError] = useState(existing?.processingError || null);
   const [thumbExistingUrl, setThumbExistingUrl] = useState(existing?.thumbnailUrl || null);
+  const [thumbOptions, setThumbOptions] = useState<ThumbnailOption[]>(existing?.thumbnailOptions || []);
+  const [selectedOptionId, setSelectedOptionId] = useState<string | null>(existing?.selectedOptionId || null);
 
   const durationSec = videoMeta?.durationSec || existing?.durationSec || 0;
   const previewEnd = previewStartSec + previewDurationSec;
@@ -173,7 +180,7 @@ export function VideoStudioForm({
   useEffect(() => {
     const id = result?.id || existing?.id;
     if (!id) return;
-    if (processing !== "PROCESSING" && processing !== "PENDING") return;
+    if (processing !== "PROCESSING" && processing !== "PENDING" && processing !== "UPLOADING") return;
     let stop = false;
     async function poll() {
       const res = await fetch(`/api/admin/videos/${id}`);
@@ -185,7 +192,13 @@ export function VideoStudioForm({
       setProcessingProgress(data.video.processingProgress);
       setProcessingError(data.video.processingError);
       if (data.video.thumbnailUrl) setThumbExistingUrl(data.video.thumbnailUrl);
-      if (data.video.processingStatus === "PROCESSING" || data.video.processingStatus === "PENDING") {
+      if (Array.isArray(data.video.thumbnailOptions)) setThumbOptions(data.video.thumbnailOptions);
+      if (data.video.selectedOptionId) setSelectedOptionId(data.video.selectedOptionId);
+      if (
+        data.video.processingStatus === "PROCESSING" ||
+        data.video.processingStatus === "PENDING" ||
+        data.video.processingStatus === "UPLOADING"
+      ) {
         setTimeout(poll, 2000);
       }
     }
@@ -218,6 +231,47 @@ export function VideoStudioForm({
     setPreviewFile(file);
     setPreviewMeta(meta);
     setPreviewObjectUrl(url);
+  }
+
+  async function selectGeneratedThumb(option: ThumbnailOption) {
+    const id = result?.id || existing?.id;
+    if (!id) {
+      setSelectedOptionId(option.id);
+      setThumbExistingUrl(option.url);
+      return;
+    }
+    const res = await fetch(`/api/admin/videos/${id}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ action: "select-thumbnail", assetId: option.id }),
+    });
+    if (!res.ok) {
+      toast.error("Could not select thumbnail.");
+      return;
+    }
+    setSelectedOptionId(option.id);
+    setThumbExistingUrl(option.url);
+    toast.success("Thumbnail selected");
+  }
+
+  async function regenerateThumbs() {
+    const id = result?.id || existing?.id;
+    if (!id) {
+      toast.error("Upload the video first, then regenerate thumbnails.");
+      return;
+    }
+    const res = await fetch(`/api/admin/videos/${id}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ action: "regenerate-thumbnails" }),
+    });
+    if (!res.ok) {
+      toast.error("Could not regenerate thumbnails.");
+      return;
+    }
+    setProcessing("PROCESSING");
+    setProcessingLabel("Processing");
+    toast.success("Generating thumbnails…");
   }
 
   function buildFormData(status: "DRAFT" | "PUBLISHED") {
@@ -497,25 +551,19 @@ export function VideoStudioForm({
 
         <div className="mt-4 grid gap-4 sm:grid-cols-2">
           <div>
-            <p className="mb-2 text-xs font-medium text-[#A1A1AA]">Thumbnail image</p>
+            <p className="mb-2 text-xs font-medium text-[#A1A1AA]">Custom thumbnail (optional)</p>
             <ImageDropzone
               file={thumbFile}
               meta={thumbMeta}
               objectUrl={thumbUrl}
-              existingUrl={thumbExistingUrl}
+              existingUrl={thumbFile ? null : thumbExistingUrl}
               existingName={existing?.thumbnailName}
               maxBytes={maxImageBytes}
               onSelect={assignThumb}
             />
-            <label className="mt-2 flex items-center gap-2 text-xs text-[#A1A1AA]">
-              <input
-                type="checkbox"
-                checked={autoThumb}
-                onChange={(e) => setAutoThumb(e.target.checked)}
-                className="accent-[#FF7A00]"
-              />
-              Auto-generate thumbnail from original video
-            </label>
+            <p className="mt-2 text-xs text-[#A1A1AA]">
+              Leave empty to auto-generate six options from the preview.
+            </p>
           </div>
           <div>
             <p className="mb-2 text-xs font-medium text-[#A1A1AA]">Preview video</p>
@@ -562,6 +610,59 @@ export function VideoStudioForm({
         </div>
       </Section>
 
+      <Section title="Thumbnail options">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <p className="text-xs text-[#A1A1AA]">
+            Six frames from the preview. Select one or upload a custom image above.
+          </p>
+          <Button
+            type="button"
+            variant="secondary"
+            className="h-9 min-h-0"
+            onClick={regenerateThumbs}
+            disabled={busy || processing === "PROCESSING"}
+          >
+            Regenerate Thumbnails
+          </Button>
+        </div>
+        {thumbOptions.length === 0 ? (
+          <p className="rounded-lg border border-dashed border-[#2C2C30] px-3 py-6 text-center text-sm text-[#A1A1AA]">
+            {processing === "PROCESSING" || processing === "PENDING"
+              ? "Generating thumbnail options…"
+              : "Thumbnails appear here after the video is processed."}
+          </p>
+        ) : (
+          <div className="grid grid-cols-2 gap-3 md:grid-cols-3">
+            {thumbOptions.map((option) => {
+              const selected = selectedOptionId === option.id;
+              return (
+                <button
+                  key={option.id}
+                  type="button"
+                  onClick={() => selectGeneratedThumb(option)}
+                  className={`min-h-0 overflow-hidden rounded-xl border-2 bg-[#0c0c0e] text-left ${
+                    selected ? "border-[#FF7A00]" : "border-transparent"
+                  }`}
+                >
+                  <span className="relative block aspect-video">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={option.url} alt="" className="h-full w-full object-cover" />
+                    {selected ? (
+                      <span className="absolute top-1.5 right-1.5 flex h-6 w-6 items-center justify-center rounded-full bg-[#FF7A00]">
+                        <Check className="h-3.5 w-3.5 text-white" />
+                      </span>
+                    ) : null}
+                  </span>
+                  <span className="block px-2 py-1.5 text-center text-xs text-[#A1A1AA]">
+                    {formatDuration(option.atSec)}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </Section>
+
       <Section title="Video Information">
         <div className="grid gap-4 md:grid-cols-2">
           <div className="space-y-2">
@@ -604,12 +705,12 @@ export function VideoStudioForm({
               id="categoryId"
               value={categoryId}
               onChange={(e) => setCategoryId(e.target.value)}
-              className="h-11 w-full rounded-lg border border-input bg-[#0c0c0e] px-3 text-sm"
+              className="h-11 w-full rounded-lg border border-input bg-[#0c0c0e] px-3 text-base md:text-sm"
             >
               <option value="">None</option>
               {categories.map((c) => (
                 <option key={c.id} value={c.id}>
-                  {c.name}
+                  {c.active === false ? `${c.name} (inactive)` : c.name}
                 </option>
               ))}
             </select>
@@ -731,7 +832,7 @@ export function VideoStudioForm({
         ) : null}
       </Section>
 
-      <div className="fixed inset-x-0 bottom-0 z-20 border-t border-[#2C2C30] bg-[#09090B]/95 px-3 pt-3 backdrop-blur md:sticky md:inset-x-auto md:-mx-8 md:px-8 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+      <div className="fixed inset-x-0 bottom-0 z-20 border-t border-[#2C2C30] bg-[#09090B]/95 px-3 pt-3 backdrop-blur md:sticky md:inset-x-auto md:-mx-8 md:px-8 pb-[max(0.75rem,env(safe-area-inset-bottom),env(keyboard-inset-height,0px))]">
         <div className="mx-auto flex max-w-5xl gap-2">
           <Button
             type="button"

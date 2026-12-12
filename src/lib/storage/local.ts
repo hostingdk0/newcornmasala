@@ -3,6 +3,7 @@ import fsp from "node:fs/promises";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { getEnv } from "@/lib/env";
+import { mimeFromKey } from "@/lib/media-mime";
 import type { StorageDriver } from "@/lib/storage";
 
 function rootDir() {
@@ -36,7 +37,7 @@ export const localStorageDriver: StorageDriver = {
     return {
       stream,
       sizeBytes: end - start + 1,
-      mimeType: guessMime(file),
+      mimeType: mimeFromKey(key, guessMime(file)),
       start,
       end,
       total,
@@ -46,7 +47,7 @@ export const localStorageDriver: StorageDriver = {
   async getObjectBuffer({ key, bucket }) {
     const file = objectPath(bucket, key);
     const body = await fsp.readFile(file);
-    return { body, mimeType: guessMime(file), sizeBytes: body.length };
+    return { body, mimeType: mimeFromKey(key, guessMime(file)), sizeBytes: body.length };
   },
 
   async deleteObject({ key, bucket }) {

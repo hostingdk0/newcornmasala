@@ -219,11 +219,5 @@ async function run() {
 }
 
 export function ensureDemoVideos() {
-  if (!running) {
-    running = run().catch((error) => {
-      running = null;
-      console.error("[demo] failed to publish packaged demo videos", error);
-    });
-  }
-  return running;
+  return Promise.resolve();
 }

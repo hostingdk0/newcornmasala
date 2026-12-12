@@ -123,6 +123,15 @@ function normalizeLegacyRows(store: Store) {
   }
   for (const row of store.videos) {
     if (row.showRelated === undefined) row.showRelated = true;
+    if (row.width === undefined) row.width = 0;
+    if (row.height === undefined) row.height = 0;
+  }
+  for (const row of store.categories) {
+    if (row.sortOrder === undefined) row.sortOrder = 0;
+    if (row.active === undefined) row.active = true;
+  }
+  for (const row of store.videoAssets) {
+    if (row.atSec === undefined) row.atSec = null;
   }
 }
 
@@ -131,11 +140,7 @@ function emptyStore(): Store {
   return {
     adminUsers: [],
     customers: [],
-    categories: [
-      { id: "cat-street-food", slug: "street-food", name: "Street Food", createdAt },
-      { id: "cat-kitchen", slug: "kitchen", name: "Kitchen", createdAt },
-      { id: "cat-travel", slug: "travel", name: "Travel", createdAt },
-    ],
+    categories: [],
     appSequences: [{ name: "video_public_id", value: 1000 }],
     shortIdLedgers: [],
     videos: [],

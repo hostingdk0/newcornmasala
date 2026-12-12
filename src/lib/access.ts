@@ -24,7 +24,7 @@ export async function getPublishedVideo(publicId: number) {
   if (!isDatabaseEnabled()) return null;
   try {
     return await prisma.video.findFirst({
-      where: { publicId, status: "PUBLISHED" },
+      where: { publicId, status: "PUBLISHED", processingStatus: "READY" },
       include: {
         assets: true,
         category: true,

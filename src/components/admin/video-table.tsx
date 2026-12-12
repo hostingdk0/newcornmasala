@@ -4,8 +4,10 @@ import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Copy, ExternalLink } from "lucide-react";
+import { ThumbImage } from "@/components/media/thumb-image";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { formatInrFromPaise } from "@/lib/utils";
 import { processingLabel } from "@/lib/processing-label";
@@ -34,6 +36,8 @@ function openPublic(publicId: number) {
 export function VideoTable({ videos }: { videos: AdminVideoRow[] }) {
   const router = useRouter();
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [selected, setSelected] = useState<string[]>([]);
+  const [bulkConfirm, setBulkConfirm] = useState("");
 
   async function act(id: string, body: Record<string, unknown>) {
     setBusyId(id);
@@ -85,6 +89,16 @@ export function VideoTable({ videos }: { videos: AdminVideoRow[] }) {
             Retry Processing
           </Button>
         ) : null}
+        {!v.thumbnailUrl || v.processingStatus === "FAILED" ? (
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={busyId === v.id}
+            onClick={() => act(v.id, { action: "regenerate-thumbnails" })}
+          >
+            Regenerate thumbnails
+          </Button>
+        ) : null}
         {v.status === "PUBLISHED" ? (
           <Button size="sm" variant="ghost" disabled={busyId === v.id} onClick={() => act(v.id, { status: "UNPUBLISHED" })}>
             Unpublish
@@ -110,12 +124,18 @@ export function VideoTable({ videos }: { videos: AdminVideoRow[] }) {
         {videos.map((v) => (
           <article key={v.id} className="overflow-hidden rounded-xl border border-border bg-card p-3">
             <div className="flex gap-3">
-              {v.thumbnailUrl ? (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img src={v.thumbnailUrl} alt="" className="h-16 w-16 shrink-0 rounded-lg object-cover" />
-              ) : (
-                <div className="h-16 w-16 shrink-0 rounded-lg bg-secondary" />
-              )}
+              <label className="mt-1 shrink-0">
+                <input
+                  type="checkbox"
+                  checked={selected.includes(v.id)}
+                  onChange={(event) => {
+                    setSelected((current) =>
+                      event.target.checked ? [...current, v.id] : current.filter((id) => id !== v.id),
+                    );
+                  }}
+                />
+              </label>
+              <ThumbImage src={v.thumbnailUrl} alt="" className="h-16 w-16 shrink-0 rounded-lg" />
               <div className="min-w-0 flex-1">
                 <p className="truncate font-medium">{v.title}</p>
                 <p className="mt-0.5 text-xs text-muted-foreground">
@@ -145,6 +165,7 @@ export function VideoTable({ videos }: { videos: AdminVideoRow[] }) {
         <Table>
           <TableHeader>
             <TableRow>
+              <TableHead className="w-8"></TableHead>
               <TableHead>Thumb</TableHead>
               <TableHead>ID</TableHead>
               <TableHead>Title</TableHead>
@@ -163,12 +184,18 @@ export function VideoTable({ videos }: { videos: AdminVideoRow[] }) {
             {videos.map((v) => (
               <TableRow key={v.id}>
                 <TableCell>
-                  {v.thumbnailUrl ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img src={v.thumbnailUrl} alt="" className="h-12 w-20 rounded object-cover" />
-                  ) : (
-                    <div className="h-12 w-20 rounded bg-secondary" />
-                  )}
+                  <input
+                    type="checkbox"
+                    checked={selected.includes(v.id)}
+                    onChange={(event) => {
+                      setSelected((current) =>
+                        event.target.checked ? [...current, v.id] : current.filter((id) => id !== v.id),
+                      );
+                    }}
+                  />
+                </TableCell>
+                <TableCell>
+                  <ThumbImage src={v.thumbnailUrl} alt="" className="h-12 w-20 rounded" />
                 </TableCell>
                 <TableCell>{v.publicId}</TableCell>
                 <TableCell className="max-w-[180px] truncate">{v.title}</TableCell>
@@ -194,6 +221,50 @@ export function VideoTable({ videos }: { videos: AdminVideoRow[] }) {
             ))}
           </TableBody>
         </Table>
+      </div>
+
+      <div className="rounded-xl border border-border bg-card p-4">
+        <p className="text-sm font-medium">Bulk delete</p>
+        <p className="mt-1 text-xs text-[#A1A1AA]">
+          Deletes only the selected videos. Type DELETE SELECTED VIDEOS to confirm. Purchases tied
+          to those videos are removed with the records. This does not run automatically.
+        </p>
+        <div className="mt-3 flex flex-col gap-2 sm:flex-row">
+          <Input
+            value={bulkConfirm}
+            onChange={(event) => setBulkConfirm(event.target.value)}
+            placeholder="DELETE SELECTED VIDEOS"
+          />
+          <Button
+            type="button"
+            variant="destructive"
+            disabled={selected.length === 0 || busyId === "bulk"}
+            onClick={async () => {
+              if (bulkConfirm !== "DELETE SELECTED VIDEOS") {
+                toast.error("Type DELETE SELECTED VIDEOS to confirm.");
+                return;
+              }
+              if (!confirm(`Permanently delete ${selected.length} selected video(s)?`)) return;
+              setBusyId("bulk");
+              const res = await fetch("/api/admin/videos/bulk-delete", {
+                method: "POST",
+                headers: { "content-type": "application/json" },
+                body: JSON.stringify({ ids: selected, confirm: bulkConfirm }),
+              });
+              const data = await res.json().catch(() => ({}));
+              if (!res.ok) toast.error(data.error || "Bulk delete failed");
+              else {
+                toast.success(`Deleted ${data.removed} video(s)`);
+                setSelected([]);
+                setBulkConfirm("");
+                router.refresh();
+              }
+              setBusyId(null);
+            }}
+          >
+            Delete selected
+          </Button>
+        </div>
       </div>
     </>
   );

@@ -1,5 +1,6 @@
 import { Readable } from "node:stream";
 import { supabaseAdmin, supabaseBucket } from "@/lib/supabase";
+import { mimeFromKey } from "@/lib/media-mime";
 import type { StorageDriver } from "@/lib/storage";
 
 export const supabaseStorageDriver: StorageDriver = {
@@ -25,7 +26,7 @@ export const supabaseStorageDriver: StorageDriver = {
     return {
       stream: Readable.toWeb(Readable.from(slice)) as ReadableStream,
       sizeBytes: slice.length,
-      mimeType: data.type || "application/octet-stream",
+      mimeType: mimeFromKey(key, data.type || "application/octet-stream"),
       start,
       end,
       total,
@@ -40,7 +41,7 @@ export const supabaseStorageDriver: StorageDriver = {
     const body = Buffer.from(await data.arrayBuffer());
     return {
       body,
-      mimeType: data.type || "application/octet-stream",
+      mimeType: mimeFromKey(key, data.type || "application/octet-stream"),
       sizeBytes: body.length,
     };
   },

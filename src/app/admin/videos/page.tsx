@@ -52,7 +52,7 @@ export default async function AdminVideosPage({
         <select
           name="status"
           defaultValue={status}
-          className="h-11 rounded-lg border border-input bg-[#0c0c0e] px-3 text-sm"
+          className="h-11 rounded-lg border border-input bg-[#0c0c0e] px-3 text-base md:text-sm"
         >
           <option value="">All statuses</option>
           <option value="PUBLISHED">Published</option>

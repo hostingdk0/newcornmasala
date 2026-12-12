@@ -48,7 +48,7 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
 async function AdminShell({ children }: { children: ReactNode }) {
   const session = await getAdminSession();
   return (
-    <div className="flex min-h-dvh flex-col bg-background md:flex-row">
+    <div className="admin-app flex min-h-dvh flex-col overflow-x-hidden bg-background md:flex-row">
       <AdminPwaRegister />
       {session ? <AdminChrome /> : null}
       <div className="min-w-0 flex-1 overflow-x-hidden pb-[env(safe-area-inset-bottom)]">

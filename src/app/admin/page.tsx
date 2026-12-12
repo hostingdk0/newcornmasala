@@ -3,6 +3,8 @@ import { dashboardStats } from "@/lib/analytics";
 import { formatInrFromPaise } from "@/lib/utils";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import { prisma, withDb } from "@/lib/db";
+import Link from "next/link";
 
 export const dynamic = "force-dynamic";
 
@@ -19,6 +21,16 @@ export default async function AdminDashboardPage({
         ? undefined
         : new Date(Date.now() - 30 * 86400000);
   const stats = await dashboardStats(from, new Date());
+  const failedVideos = await withDb(
+    () =>
+      prisma.video.findMany({
+        where: { processingStatus: "FAILED" },
+        orderBy: { updatedAt: "desc" },
+        take: 8,
+        select: { id: true, publicId: true, title: true, processingError: true },
+      }),
+    [],
+  );
 
   const cards = [
     ["Total videos", stats.totalVideos],
@@ -97,6 +109,28 @@ export default async function AdminDashboardPage({
           </CardContent>
         </Card>
       </div>
+      {failedVideos.length > 0 ? (
+        <Card>
+          <CardHeader>
+            <CardTitle>Processing failures</CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            {failedVideos.map((video) => (
+              <div key={video.id} className="rounded-lg border border-border p-3">
+                <div className="flex items-center justify-between gap-3">
+                  <p className="min-w-0 truncate font-medium">
+                    /{video.publicId} · {video.title}
+                  </p>
+                  <Link href={`/admin/videos/${video.id}`} className="shrink-0 text-sm text-primary">
+                    Retry
+                  </Link>
+                </div>
+                <p className="mt-1 text-sm text-red-400">{video.processingError || "Processing failed"}</p>
+              </div>
+            ))}
+          </CardContent>
+        </Card>
+      ) : null}
     </main>
   );
 }

@@ -17,6 +17,8 @@ const inter = Inter({
 export const viewport: Viewport = {
   themeColor: "#09090b",
   colorScheme: "dark",
+  width: "device-width",
+  initialScale: 1,
 };
 
 export async function generateMetadata(): Promise<Metadata> {

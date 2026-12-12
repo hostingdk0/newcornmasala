@@ -1,8 +1,11 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { getEnv } from "@/lib/env";
+import { mimeFromKey } from "@/lib/media-mime";
 import { localStorageDriver } from "@/lib/storage/local";
 import { s3StorageDriver } from "@/lib/storage/s3";
 import { supabaseStorageDriver } from "@/lib/storage/supabase";
+
+export { mimeFromKey };
 
 export type StoredObject = {
   key: string;
@@ -90,7 +93,14 @@ export function signedMediaPath(input: {
     sig,
   });
   if (input.downloadName) params.set("dl", input.downloadName);
-  return `/api/media/${input.bucket}/${encodeURIComponent(input.key)}?${params.toString()}`;
+  const pathKey = input.key
+    .replace(/\\/g, "/")
+    .replace(/^\/+/, "")
+    .split("/")
+    .filter((part) => part && part !== "..")
+    .map((part) => encodeURIComponent(part))
+    .join("/");
+  return `/api/media/${input.bucket}/${pathKey}?${params.toString()}`;
 }
 
 export async function resolvePlaybackUrl(input: {

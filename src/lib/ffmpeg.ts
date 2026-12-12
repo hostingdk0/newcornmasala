@@ -74,17 +74,42 @@ export async function hasFfmpeg(): Promise<boolean> {
 }
 
 export async function probeDuration(inputPath: string): Promise<number> {
+  const meta = await probeVideo(inputPath);
+  return meta.durationSec;
+}
+
+export async function probeVideo(inputPath: string): Promise<{
+  durationSec: number;
+  width: number;
+  height: number;
+}> {
   const { stdout } = await run(ffprobeBin(), [
     "-v",
     "error",
+    "-select_streams",
+    "v:0",
     "-show_entries",
-    "format=duration",
+    "stream=width,height:format=duration",
     "-of",
-    "default=noprint_wrappers=1:nokey=1",
+    "json",
     inputPath,
   ]);
-  const duration = Number.parseFloat(stdout.trim());
-  return Number.isFinite(duration) ? Math.round(duration) : 0;
+  let parsed: {
+    streams?: { width?: number; height?: number }[];
+    format?: { duration?: string };
+  } = {};
+  try {
+    parsed = JSON.parse(stdout) as typeof parsed;
+  } catch {
+    parsed = {};
+  }
+  const duration = Number.parseFloat(parsed.format?.duration || "0");
+  const stream = parsed.streams?.[0];
+  return {
+    durationSec: Number.isFinite(duration) ? Math.round(duration) : 0,
+    width: Number(stream?.width) || 0,
+    height: Number(stream?.height) || 0,
+  };
 }
 
 export async function generatePreview(input: {
@@ -111,6 +136,10 @@ export async function generatePreview(input: {
       scale,
       "-c:v",
       "libx264",
+      "-profile:v",
+      "main",
+      "-level",
+      "4.0",
       "-preset",
       "veryfast",
       "-pix_fmt",
@@ -177,10 +206,15 @@ export async function generatePreview(input: {
       input.sourcePath,
       "-t",
       length,
-      "-c",
-      "copy",
-      "-avoid_negative_ts",
-      "make_zero",
+      "-c:v",
+      "libx264",
+      "-profile:v",
+      "main",
+      "-level",
+      "4.0",
+      "-pix_fmt",
+      "yuv420p",
+      "-an",
       "-movflags",
       "+faststart",
       out,
@@ -210,7 +244,7 @@ export async function generateThumbnail(input: {
       "-q:v",
       "3",
       "-vf",
-      "scale=w=min(1280\\,iw):h=-2",
+      "scale=w=min(1280\\,iw):h=-2,format=yuvj420p",
       out,
     ],
     [
@@ -227,6 +261,85 @@ export async function generateThumbnail(input: {
     ],
   ]);
   return out;
+}
+
+async function frameLooksBlank(file: string) {
+  const stat = await fs.promises.stat(file).catch(() => null);
+  if (!stat || stat.size < 2800) return true;
+  try {
+    const { stdout } = await run(ffprobeBin(), [
+      "-v",
+      "error",
+      "-f",
+      "lavfi",
+      "-i",
+      `movie=${file.replace(/\\/g, "/")}`,
+      "-show_entries",
+      "frame_tags=lavfi.r128.I",
+      "-of",
+      "csv=p=0",
+    ]);
+    void stdout;
+  } catch {
+    // Size heuristic is enough when signalstats is unavailable.
+  }
+  return stat.size < 3500;
+}
+
+export async function generateThumbnailOptions(input: {
+  sourcePath: string;
+  startSec: number;
+  durationSec: number;
+  count?: number;
+}): Promise<{ path: string; atSec: number }[]> {
+  const count = input.count ?? 6;
+  const span = Math.max(input.durationSec, 1);
+  const start = Math.max(0, input.startSec);
+  const results: { path: string; atSec: number }[] = [];
+  for (let i = 0; i < count; i += 1) {
+    const ratio = (i + 0.5) / count;
+    let atSec = start + span * ratio;
+    let pathOut = "";
+    for (const nudge of [0, 0.35, 0.7]) {
+      const attempt = Math.max(0, atSec + nudge);
+      try {
+        pathOut = await generateThumbnail({ sourcePath: input.sourcePath, atSec: attempt });
+        const blank = await frameLooksBlank(pathOut);
+        if (!blank) {
+          atSec = attempt;
+          break;
+        }
+        await removeTemp(pathOut);
+        pathOut = "";
+      } catch {
+        pathOut = "";
+      }
+    }
+    if (!pathOut) {
+      try {
+        pathOut = await generateThumbnail({ sourcePath: input.sourcePath, atSec });
+      } catch {
+        continue;
+      }
+    }
+    results.push({ path: pathOut, atSec: Math.round(atSec * 10) / 10 });
+  }
+  if (results.length === 0) {
+    const fallback = await generateThumbnail({
+      sourcePath: input.sourcePath,
+      atSec: start + Math.min(1, span / 2),
+    });
+    results.push({ path: fallback, atSec: start + Math.min(1, span / 2) });
+  }
+  return results;
+}
+
+export function pickDefaultThumbnail(options: { path: string; atSec: number }[]) {
+  return [...options].sort((a, b) => {
+    const sa = fs.statSync(a.path).size;
+    const sb = fs.statSync(b.path).size;
+    return sb - sa;
+  })[0];
 }
 
 export async function writeTempFile(buffer: Buffer, ext: string): Promise<string> {

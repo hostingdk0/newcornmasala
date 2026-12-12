@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { revalidatePath } from "next/cache";
+import type { VideoAsset } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { requireAdminApi, requireDatabase } from "@/lib/admin-api";
 import { writeAudit } from "@/lib/audit";
@@ -10,7 +12,7 @@ import { rupeesToPaise } from "@/lib/utils";
 import { startBackgroundProcessing } from "@/lib/video-process";
 import { processingLabel } from "@/lib/processing-label";
 import { storage } from "@/lib/storage";
-import { assetUrl } from "@/lib/video-view";
+import { assetUrl, selectedThumbnailOptionId, thumbnailOptions } from "@/lib/video-view";
 import { ALLOWED_IMAGE_TYPES, ALLOWED_VIDEO_TYPES } from "@/lib/validation";
 import { resolveAdminVideoSource, writeIncomingFile } from "@/lib/write-incoming-file";
 
@@ -34,7 +36,7 @@ function serializeVideo(video: {
   processingProgress: number;
   processingError: string | null;
   categoryId: string | null;
-  assets?: { kind: string; storageKey: string; bucket: string }[];
+  assets?: VideoAsset[];
 }) {
   const assets = video.assets || [];
   return {
@@ -57,9 +59,33 @@ function serializeVideo(video: {
     processingError: video.processingError,
     categoryId: video.categoryId,
     url: `/${video.publicId}`,
-    thumbnailUrl: assetUrl(assets as Array<{ kind: "ORIGINAL" | "PREVIEW" | "THUMBNAIL"; storageKey: string; bucket: string }>, "THUMBNAIL", 86400),
+    thumbnailUrl: assetUrl(assets, "THUMBNAIL", 86400),
     hasPreview: assets.some((asset) => asset.kind === "PREVIEW"),
+    thumbnailOptions: thumbnailOptions(assets),
+    selectedOptionId: selectedThumbnailOptionId(assets),
   };
+}
+
+function publishBlocker(video: {
+  processingStatus: string;
+  assets: Array<{ kind: string }>;
+}) {
+  if (video.processingStatus !== "READY") {
+    return "Publishing is blocked until processing finishes successfully.";
+  }
+  if (!video.assets.some((asset) => asset.kind === "PREVIEW")) {
+    return "A playable preview is required before publishing.";
+  }
+  if (!video.assets.some((asset) => asset.kind === "THUMBNAIL")) {
+    return "A thumbnail is required before publishing.";
+  }
+  return null;
+}
+
+function bumpHomepage(publicId: number) {
+  revalidatePath("/");
+  revalidatePath(`/${publicId}`);
+  revalidatePath("/admin/videos");
 }
 
 export async function GET(
@@ -106,7 +132,7 @@ export async function PATCH(
     const form = await request.formData();
     const action = String(form.get("action") || "update");
     if (action === "retry-processing") {
-      startBackgroundProcessing(id, { generatePreviewFromOriginal: true });
+      startBackgroundProcessing(id, { generatePreviewFromOriginal: true, generateThumbnailOptions: true });
       return NextResponse.json({ ok: true, processingStatus: "PROCESSING" });
     }
     if (action === "replace-video" || action === "replace-thumbnail") {
@@ -177,8 +203,17 @@ export async function PATCH(
     if (form.has("showRelated")) data.showRelated = form.get("showRelated") === "true" || form.get("showRelated") === "on";
     if (typeof categoryId === "string") data.categoryId = categoryId || null;
     if (typeof status === "string" && status) {
-      data.status = status;
-      if (status === "PUBLISHED") data.publishedAt = video.publishedAt || new Date();
+      if (status === "PUBLISHED") {
+        const blocker = publishBlocker({
+          processingStatus: video.processingStatus,
+          assets: video.assets,
+        });
+        if (blocker) return NextResponse.json({ error: blocker }, { status: 400 });
+        data.status = status;
+        if (video.status !== "PUBLISHED") data.publishedAt = new Date();
+      } else {
+        data.status = status;
+      }
     }
 
     const previewFile = form.get("previewFile") as File | null;
@@ -255,13 +290,45 @@ export async function PATCH(
       entityId: id,
       metadata: { publicId: video.publicId },
     });
+    bumpHomepage(video.publicId);
     return NextResponse.json({ video: serializeVideo(updated), publicId: video.publicId });
   }
 
   const body = await request.json().catch(() => ({}));
   if (body.action === "retry-processing") {
-    startBackgroundProcessing(id, { generatePreviewFromOriginal: true });
+    startBackgroundProcessing(id, { generatePreviewFromOriginal: true, generateThumbnailOptions: true });
     return NextResponse.json({ ok: true, processingStatus: "PROCESSING" });
+  }
+  if (body.action === "regenerate-thumbnails") {
+    startBackgroundProcessing(id, {
+      generatePreviewFromOriginal: !video.assets.some((asset) => asset.kind === "PREVIEW"),
+      generateThumbnailOptions: true,
+      generateThumbnailFromOriginal: true,
+    });
+    return NextResponse.json({ ok: true, processingStatus: "PROCESSING" });
+  }
+  if (body.action === "select-thumbnail") {
+    const option = await prisma.videoAsset.findFirst({
+      where: { id: String(body.assetId || ""), videoId: id, kind: "THUMBNAIL_OPTION" },
+    });
+    if (!option) return NextResponse.json({ error: "Thumbnail option not found." }, { status: 400 });
+    await prisma.videoAsset.deleteMany({ where: { videoId: id, kind: "THUMBNAIL" } });
+    await prisma.videoAsset.create({
+      data: {
+        videoId: id,
+        kind: "THUMBNAIL",
+        storageKey: option.storageKey,
+        bucket: option.bucket,
+        mimeType: option.mimeType,
+        sizeBytes: option.sizeBytes,
+      },
+    });
+    bumpHomepage(video.publicId);
+    const updatedSelection = await prisma.video.findUnique({
+      where: { id },
+      include: { assets: true },
+    });
+    return NextResponse.json({ video: serializeVideo(updatedSelection!) });
   }
 
   const data: Record<string, unknown> = {};
@@ -276,8 +343,14 @@ export async function PATCH(
   if (body.showRelated != null) data.showRelated = Boolean(body.showRelated);
   if (body.categoryId !== undefined) data.categoryId = body.categoryId || null;
   if (body.status) {
-    data.status = body.status;
-    if (body.status === "PUBLISHED") data.publishedAt = video.publishedAt || new Date();
+    if (body.status === "PUBLISHED") {
+      const blocker = publishBlocker(video);
+      if (blocker) return NextResponse.json({ error: blocker }, { status: 400 });
+      data.status = body.status;
+      if (video.status !== "PUBLISHED") data.publishedAt = new Date();
+    } else {
+      data.status = body.status;
+    }
   }
   const previewChanged =
     (data.previewStartSec != null && Number(data.previewStartSec) !== video.previewStartSec) ||
@@ -292,6 +365,7 @@ export async function PATCH(
     entityType: "Video",
     entityId: id,
   });
+  bumpHomepage(video.publicId);
   return NextResponse.json({ video: serializeVideo(updated) });
 }
 
@@ -308,6 +382,7 @@ export async function DELETE(
   if (!video) return NextResponse.json({ error: "Not found" }, { status: 404 });
   await prisma.video.delete({ where: { id } });
   await releaseVideoFromPublicId(video.publicId);
+  bumpHomepage(video.publicId);
   await writeAudit({
     adminId: auth.session!.sub,
     action: "VIDEO_DELETE",

@@ -25,6 +25,7 @@ enum AssetKind {
   ORIGINAL
   PREVIEW
   THUMBNAIL
+  THUMBNAIL_OPTION
 }
 
 enum PaymentStatus {
@@ -71,6 +72,8 @@ model Category {
   id        String   @id @default(cuid())
   slug      String   @unique
   name      String
+  sortOrder Int      @default(0)
+  active    Boolean  @default(true)
   createdAt DateTime @default(now())
   videos    Video[]
 }
@@ -95,6 +98,8 @@ model Video {
   previewStartSec    Int                    @default(0)
   previewDurationSec Int                    @default(5)
   durationSec        Int                    @default(0)
+  width              Int                    @default(0)
+  height             Int                    @default(0)
   allowDownload      Boolean                @default(true)
   showOnHomepage     Boolean                @default(true)
   featured           Boolean                @default(false)
@@ -141,6 +146,7 @@ model VideoAsset {
   mimeType    String
   sizeBytes   Int
   durationSec Int?
+  atSec       Int?
   createdAt   DateTime  @default(now())
 
   @@index([videoId, kind])

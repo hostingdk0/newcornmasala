@@ -118,15 +118,12 @@ export function VideoPlayer({
       ? lockedStartPct + lockedWidthPct / 2
       : lockedBeforePct / 2;
   const showLock = !unlocked && fullDuration > previewEnd + 0.05;
-  const showPlayOverlay =
-    paused && !showPurchase && mode !== "loading" && mode !== "unavailable";
+  const showPlayOverlay = paused && !showPurchase && mode !== "unavailable";
 
   function openUnlock() {
     lockedOut.current = true;
-    if (onUnlock) {
-      onUnlock();
-      return;
-    }
+    videoRef.current?.pause();
+    setPaused(true);
     setShowPurchase(true);
   }
 
@@ -258,9 +255,9 @@ export function VideoPlayer({
           style={portrait ? { aspectRatio: aspect } : undefined}
           poster={posterUrl || undefined}
           playsInline
-          preload="metadata"
+          preload="auto"
+          {...{ "webkit-playsinline": "true", "x-webkit-airplay": "allow" }}
           controls={false}
-          src={src || undefined}
           onClick={togglePlay}
           onLoadedMetadata={() => {
             const video = videoRef.current;
@@ -307,9 +304,19 @@ export function VideoPlayer({
           onError={() => {
             if (!unlocked) setMode("unavailable");
           }}
-        />
+        >
+          {src ? <source src={src} type="video/mp4" /> : null}
+        </video>
+        {posterUrl && paused && mode !== "playing" && mode !== "unlocked" ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={posterUrl}
+            alt=""
+            className="pointer-events-none absolute inset-0 h-full w-full object-contain"
+          />
+        ) : null}
 
-        {!unlocked && mode === "loading" ? (
+        {!unlocked && mode === "loading" && !posterUrl ? (
           <div className="absolute inset-0 flex flex-col items-center justify-center bg-[#1C1C20]/80 text-center">
             <p className="text-[14px] text-[#A1A1AA]">Loading preview…</p>
           </div>
@@ -335,8 +342,8 @@ export function VideoPlayer({
             onClick={togglePlay}
             className="absolute inset-0 flex items-center justify-center bg-transparent"
           >
-            <span className="flex h-10 w-10 min-h-0 items-center justify-center rounded-full bg-[#FF7A00]">
-              <Play className="ml-0.5 h-4 w-4 fill-white text-white" />
+            <span className="flex h-14 w-14 min-h-0 items-center justify-center rounded-full bg-[#FF7A00] shadow-lg">
+              <Play className="ml-0.5 h-6 w-6 fill-white text-white" />
             </span>
           </button>
         ) : null}
@@ -359,7 +366,10 @@ export function VideoPlayer({
               </p>
               <button
                 type="button"
-                onClick={onUnlock}
+                onClick={() => {
+                  setShowPurchase(false);
+                  onUnlock?.();
+                }}
                 className="mt-5 flex h-12 min-h-0 w-full items-center justify-center rounded-lg bg-[#FF7A00] text-[15px] font-bold text-white"
               >
                 Unlock Full Video — {formatInrFromPaise(pricePaise)}

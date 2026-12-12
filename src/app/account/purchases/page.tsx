@@ -4,6 +4,7 @@ import { getCustomerSession } from "@/lib/session";
 import { prisma } from "@/lib/db";
 import { getSettings } from "@/lib/settings";
 import { assetUrl } from "@/lib/video-view";
+import { ThumbImage } from "@/components/media/thumb-image";
 
 export const dynamic = "force-dynamic";
 
@@ -32,12 +33,11 @@ export default async function PurchasesPage() {
                 key={row.id}
                 className="flex flex-col gap-4 rounded-xl bg-[#1C1C20] p-4 sm:flex-row sm:items-center"
               >
-                <div className="aspect-video w-full overflow-hidden rounded-lg bg-[#09090B] sm:h-24 sm:w-40 sm:flex-none sm:aspect-auto">
-                  {thumb ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img src={thumb} alt="" className="h-full w-full object-cover" />
-                  ) : null}
-                </div>
+                <ThumbImage
+                  src={thumb}
+                  alt={row.video.title}
+                  className="aspect-video w-full rounded-lg sm:h-24 sm:w-40 sm:flex-none sm:aspect-auto"
+                />
                 <div className="min-w-0 flex-1">
                   <h2 className="truncate font-semibold">{row.video.title}</h2>
                   <p className="mt-1 text-sm text-[#A1A1AA]">

@@ -2,8 +2,8 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { Play } from "lucide-react";
 import { formatDuration, formatInrExact } from "@/lib/utils";
+import { ThumbImage } from "@/components/media/thumb-image";
 
 export type RelatedVideo = {
   publicId: number;
@@ -32,19 +32,7 @@ export function RelatedVideos({ videos }: { videos: RelatedVideo[] }) {
               className="group min-h-0 min-w-0"
             >
               <div className="relative aspect-video overflow-hidden rounded-lg bg-[#1C1C20]">
-                {video.thumbnailUrl ? (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img
-                    src={video.thumbnailUrl}
-                    alt={video.title}
-                    loading="lazy"
-                    className="h-full w-full object-cover"
-                  />
-                ) : (
-                  <div className="flex h-full items-center justify-center">
-                    <Play className="h-6 w-6 text-[#A1A1AA]" />
-                  </div>
-                )}
+                <ThumbImage src={video.thumbnailUrl} alt={video.title} className="h-full w-full" />
                 <span className="absolute right-1.5 bottom-1.5 rounded bg-black/75 px-1.5 py-0.5 text-[10px] text-[#F4F4F5]">
                   {formatDuration(video.durationSec)}
                 </span>

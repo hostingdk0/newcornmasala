@@ -7,7 +7,7 @@ import { toCard } from "@/lib/video-view";
 import { Search } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { BrandLogo } from "@/components/site/wordmark";
-import { ensureDemoVideos } from "@/lib/ensure-demo-videos";
+import { ThumbImage } from "@/components/media/thumb-image";
 
 export const dynamic = "force-dynamic";
 
@@ -57,14 +57,15 @@ export default async function HomePage({
     return <Landing name={settings.websiteName} />;
   }
 
-  await ensureDemoVideos();
-
   const params = await searchParams;
   const q = typeof params.q === "string" ? params.q.trim() : "";
   const category = typeof params.category === "string" ? params.category : "";
 
   try {
-    const categories = await prisma.category.findMany({ orderBy: { name: "asc" } });
+    const categories = await prisma.category.findMany({
+      where: { active: true },
+      orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
+    });
 
     const where = {
       status: "PUBLISHED" as const,
@@ -85,12 +86,12 @@ export default async function HomePage({
       prisma.video.findFirst({
         where: { ...where, featured: true },
         include: { assets: true, category: true },
-        orderBy: { publishedAt: "desc" },
+        orderBy: [{ publishedAt: "desc" }, { publicId: "desc" }],
       }),
       prisma.video.findMany({
         where,
         include: { assets: true, category: true },
-        orderBy: { publishedAt: "desc" },
+        orderBy: [{ publishedAt: "desc" }, { publicId: "desc" }],
         take: 24,
       }),
     ]);
@@ -114,6 +115,7 @@ export default async function HomePage({
             </form>
           </div>
 
+          {categories.length > 0 ? (
           <div className="mt-6 flex flex-wrap gap-2">
             <a
               href="/"
@@ -131,21 +133,17 @@ export default async function HomePage({
               </a>
             ))}
           </div>
+          ) : null}
 
           {featured && (
             <section className="mt-8">
               <p className="mb-3 text-sm text-muted-foreground">Featured</p>
               <a href={`/${featured.publicId}`} className="grid overflow-hidden rounded-2xl border border-border bg-card md:grid-cols-2">
-                <div className="aspect-video bg-secondary">
-                  {toCard(featured).thumbnailUrl ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img
-                      src={toCard(featured).thumbnailUrl!}
-                      alt={featured.title}
-                      className="h-full w-full object-cover"
-                    />
-                  ) : null}
-                </div>
+                <ThumbImage
+                  src={toCard(featured).thumbnailUrl}
+                  alt={featured.title}
+                  className="aspect-video"
+                />
                 <div className="flex flex-col justify-center p-6">
                   <h2 className="text-2xl font-semibold">{featured.title}</h2>
                   <p className="mt-2 line-clamp-3 text-muted-foreground">{featured.description}</p>

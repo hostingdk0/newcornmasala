@@ -32,3 +32,33 @@ export function toCard(video: {
     thumbnailUrl: assetUrl(video.assets, "THUMBNAIL", 86400),
   };
 }
+
+export function thumbnailOptions(
+  assets: Array<Pick<VideoAsset, "id" | "kind" | "storageKey" | "bucket" | "atSec" | "durationSec">>,
+) {
+  return assets
+    .filter((asset) => asset.kind === "THUMBNAIL_OPTION")
+    .map((asset) => ({
+      id: asset.id,
+      atSec: asset.atSec ?? asset.durationSec ?? 0,
+      url: signedMediaPath({
+        key: asset.storageKey,
+        bucket: asset.bucket === "public" ? "public" : "private",
+        ttlSeconds: 86400,
+      }),
+      storageKey: asset.storageKey,
+    }))
+    .sort((a, b) => a.atSec - b.atSec);
+}
+
+export function selectedThumbnailOptionId(
+  assets: Array<Pick<VideoAsset, "id" | "kind" | "storageKey">>,
+) {
+  const selected = assets.find((asset) => asset.kind === "THUMBNAIL");
+  if (!selected) return null;
+  return (
+    assets.find(
+      (asset) => asset.kind === "THUMBNAIL_OPTION" && asset.storageKey === selected.storageKey,
+    )?.id ?? null
+  );
+}

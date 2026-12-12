@@ -4,7 +4,7 @@ import { prisma, withDb } from "@/lib/db";
 import { appUrl, paiseToRupees } from "@/lib/utils";
 import { VideoStudioForm } from "@/components/admin/video-studio-form";
 import { processingLabel } from "@/lib/processing-label";
-import { assetUrl } from "@/lib/video-view";
+import { assetUrl, selectedThumbnailOptionId, thumbnailOptions } from "@/lib/video-view";
 import { getSettings } from "@/lib/settings";
 import { getEnv } from "@/lib/env";
 
@@ -30,7 +30,13 @@ export default async function EditVideoPage({
   );
   if (!video) notFound();
   const [categories, settings] = await Promise.all([
-    withDb(() => prisma.category.findMany({ orderBy: { name: "asc" } }), []),
+    withDb(
+      () =>
+        prisma.category.findMany({
+          orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
+        }),
+      [],
+    ),
     getSettings(),
   ]);
   const original = video.assets.find((asset) => asset.kind === "ORIGINAL");
@@ -75,6 +81,8 @@ export default async function EditVideoPage({
           processingError: video.processingError,
           durationSec: video.durationSec,
           thumbnailUrl: assetUrl(video.assets, "THUMBNAIL", 86400),
+          thumbnailOptions: thumbnailOptions(video.assets),
+          selectedOptionId: selectedThumbnailOptionId(video.assets),
           previewUrl: assetUrl(video.assets, "PREVIEW", 3600),
           originalUrl: assetUrl(video.assets, "ORIGINAL", 300),
           originalName: original ? basename(original.storageKey) : null,

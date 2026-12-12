@@ -95,6 +95,15 @@ export function formatEta(seconds: number): string {
   return `${m}m ${s}s left`;
 }
 
+export function slugify(value: string) {
+  const slug = value
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  return slug || "category";
+}
+
 export function formatResolution(width: number, height: number): string {
   if (!width || !height) return "";
   if (height >= 2160) return "2160p";

@@ -151,8 +151,8 @@ export async function POST(request: NextRequest) {
       allowDownload: parsed.data.allowDownload,
       showOnHomepage: parsed.data.showOnHomepage,
       featured: parsed.data.featured,
-      status: parsed.data.status,
-      publishedAt: parsed.data.status === "PUBLISHED" ? new Date() : null,
+      status: "DRAFT",
+      publishedAt: null,
       rightsConfirmed: parsed.data.rightsConfirmed,
       processingStatus: "PROCESSING",
       processingProgress: 5,
@@ -184,6 +184,8 @@ export async function POST(request: NextRequest) {
     thumbnailSourcePath,
     generatePreviewFromOriginal: parsed.data.generatePreview || !previewSourcePath,
     generateThumbnailFromOriginal: parsed.data.generateThumbnail && !thumbnailSourcePath,
+    generateThumbnailOptions: true,
+    publishWhenReady: parsed.data.status === "PUBLISHED",
   });
 
   return NextResponse.json({
