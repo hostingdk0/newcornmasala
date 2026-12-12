@@ -55,7 +55,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       <body className="min-h-full flex flex-col bg-background text-foreground antialiased">
         {children}
         <PublicPwaCleanup />
-        <Toaster theme="dark" position="top-center" />
+        <Toaster theme="dark" position="top-center" style={{ zIndex: 9000 }} />
       </body>
     </html>
   );

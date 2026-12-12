@@ -1,10 +1,11 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import Link from "next/link";
 import { Menu, X } from "lucide-react";
 import { Wordmark } from "@/components/site/wordmark";
 import { toast } from "sonner";
+import { useBodyScrollLock } from "@/components/ui/body-scroll-lock";
 
 type Props = {
   websiteName: string;
@@ -15,12 +16,7 @@ type Props = {
 export function SiteMenu({ websiteName, loggedIn, compact }: Props) {
   const [open, setOpen] = useState(false);
 
-  useEffect(() => {
-    document.body.style.overflow = open ? "hidden" : "";
-    return () => {
-      document.body.style.overflow = "";
-    };
-  }, [open]);
+  useBodyScrollLock(open);
 
   async function logout() {
     await fetch("/api/auth/logout", { method: "POST" });

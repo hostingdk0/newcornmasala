@@ -1,6 +1,10 @@
 import { signedMediaPath } from "@/lib/storage";
 import type { AssetKind, VideoAsset } from "@prisma/client";
 
+export function isCustomThumbnailKey(key: string) {
+  return key.includes("thumbnail-custom");
+}
+
 export function assetUrl(
   assets: Array<Pick<VideoAsset, "kind" | "storageKey" | "bucket">>,
   kind: AssetKind,

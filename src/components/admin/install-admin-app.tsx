@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { Smartphone, X } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { ModalPortal } from "@/components/ui/portal";
 
 type BeforeInstallPromptEvent = Event & {
   prompt: () => Promise<void>;
@@ -74,9 +75,13 @@ export function InstallAdminAppButton({ className }: { className?: string }) {
         <Smartphone className="h-4 w-4" />
         Install Admin App
       </button>
-      {iosHelp ? (
-        <div className="fixed inset-0 z-[100] flex items-end justify-center bg-black/70 p-4 sm:items-center">
-          <div className="w-full max-w-sm rounded-2xl bg-[#1C1C20] p-5">
+      <ModalPortal
+        open={iosHelp}
+        onClose={() => setIosHelp(false)}
+        overlayClassName="items-end sm:items-center"
+        className="max-w-sm"
+      >
+          <div className="w-full rounded-2xl bg-[#1C1C20] p-5">
             <div className="flex items-start justify-between gap-3">
               <h2 className="text-base font-semibold text-white">Add MasalaCorn Admin to Home Screen</h2>
               <button
@@ -108,8 +113,7 @@ export function InstallAdminAppButton({ className }: { className?: string }) {
               Got it
             </button>
           </div>
-        </div>
-      ) : null}
+      </ModalPortal>
     </>
   );
 }

@@ -73,6 +73,23 @@ body {
   min-height: 100%;
 }
 
+body[data-modal-open] > *:not([data-modal-root]) {
+  pointer-events: none !important;
+}
+
+body[data-modal-open] [data-modal-root] {
+  pointer-events: auto !important;
+}
+
+/* iOS/Safari can composite <video> above stacking contexts; hide background players while a modal is open. */
+body[data-modal-open] video {
+  visibility: hidden !important;
+}
+
+body[data-modal-open] [data-modal-root] video {
+  visibility: visible !important;
+}
+
 button,
 a,
 input,

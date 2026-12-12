@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { Loader2, X } from "lucide-react";
 import { formatInrExact } from "@/lib/utils";
 import { BrandLogo } from "@/components/site/wordmark";
+import { ModalPortal } from "@/components/ui/portal";
 
 const PAYMENT_APP_LOGOS = [
   { name: "Google Pay", src: "/payment-apps/google-pay.svg" },
@@ -74,39 +75,20 @@ export function PaymentModal({
     };
   }, [open, publicId]);
 
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    const previous = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    return () => {
-      window.removeEventListener("keydown", onKey);
-      document.body.style.overflow = previous;
-    };
-  }, [open, onClose]);
-
-  if (!open) return null;
-
   const title = checkout?.title || fallbackTitle;
   const amountPaise = checkout?.amountPaise ?? fallbackPricePaise;
   const amountLabel = formatInrExact(amountPaise);
   const instruction = checkout?.instruction || "Scan using any UPI app";
 
   return (
-    <div
-      className="fixed inset-0 z-[80] flex items-end justify-center bg-black/70 p-0 sm:items-center sm:p-4"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="payment-modal-title"
-      onClick={onClose}
+    <ModalPortal
+      open={open}
+      onClose={onClose}
+      labelledBy="payment-modal-title"
+      overlayClassName="items-end p-0 sm:items-center sm:p-4"
+      className="max-w-[380px]"
     >
-      <div
-        className="relative flex max-h-[92dvh] w-full max-w-[380px] flex-col overflow-hidden rounded-t-2xl bg-[#1C1C20] shadow-2xl sm:rounded-2xl"
-        onClick={(event) => event.stopPropagation()}
-      >
+      <div className="relative flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-t-2xl bg-[#1C1C20] shadow-2xl sm:rounded-2xl">
         <div className="relative shrink-0 px-5 pt-4 pr-12 pb-2">
           <button
             type="button"
@@ -184,7 +166,7 @@ export function PaymentModal({
           </div>
         </div>
       </div>
-    </div>
+    </ModalPortal>
   );
 }
 

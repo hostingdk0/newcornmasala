@@ -18,6 +18,8 @@ import {
 import { cn } from "@/lib/utils";
 import { BrandLogo } from "@/components/site/wordmark";
 import { InstallAdminAppButton } from "@/components/admin/install-admin-app";
+import { useBodyScrollLock, useModalLayer } from "@/components/ui/body-scroll-lock";
+import { Portal } from "@/components/ui/portal";
 
 const links = [
   { href: "/admin", label: "Dashboard", icon: LayoutDashboard },
@@ -29,29 +31,78 @@ const links = [
   { href: "/admin/settings", label: "Settings", icon: Settings },
 ];
 
+function AdminNavBody({
+  pathname,
+  showMobileHeader,
+  onClose,
+}: {
+  pathname: string;
+  showMobileHeader: boolean;
+  onClose: () => void;
+}) {
+  return (
+    <>
+      {showMobileHeader ? (
+        <div className="flex h-14 items-center justify-between px-3">
+          <BrandLogo href="/admin" size="admin" imgClassName="max-w-[150px]" />
+          <button
+            type="button"
+            aria-label="Close menu"
+            onClick={onClose}
+            className="inline-flex h-11 w-11 min-h-0 items-center justify-center"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+      ) : (
+        <div className="flex h-14 items-center px-3">
+          <BrandLogo href="/admin" size="admin" imgClassName="max-w-[168px] sm:max-w-[176px]" />
+        </div>
+      )}
+      <nav className="flex flex-1 flex-col gap-1 overflow-y-auto p-2">
+        {links.map((link) => {
+          const active =
+            link.href === "/admin"
+              ? pathname === "/admin" || pathname === "/admin/"
+              : pathname.startsWith(link.href);
+          const Icon = link.icon;
+          return (
+            <Link
+              key={link.href}
+              href={link.href}
+              onClick={onClose}
+              className={cn(
+                "flex min-h-11 items-center gap-2 rounded-lg px-3 text-sm text-muted-foreground hover:bg-secondary hover:text-foreground",
+                active && "bg-secondary text-foreground",
+              )}
+            >
+              <Icon className="h-4 w-4" />
+              {link.label}
+            </Link>
+          );
+        })}
+        <InstallAdminAppButton />
+      </nav>
+      <form action="/api/admin/logout" method="post" className="p-2">
+        <button className="flex h-11 w-full items-center gap-2 rounded-lg px-3 text-sm text-muted-foreground hover:bg-secondary hover:text-foreground">
+          <LogOut className="h-4 w-4" />
+          Logout
+        </button>
+      </form>
+    </>
+  );
+}
+
 export function AdminChrome() {
   const pathname = usePathname();
   const [open, setOpen] = useState(false);
-  const [mobile, setMobile] = useState(false);
 
   useEffect(() => {
     setOpen(false);
   }, [pathname]);
 
-  useEffect(() => {
-    const mq = window.matchMedia("(max-width: 767px)");
-    const sync = () => setMobile(mq.matches);
-    sync();
-    mq.addEventListener("change", sync);
-    return () => mq.removeEventListener("change", sync);
-  }, []);
-
-  useEffect(() => {
-    document.body.style.overflow = open ? "hidden" : "";
-    return () => {
-      document.body.style.overflow = "";
-    };
-  }, [open]);
+  useBodyScrollLock(open);
+  useModalLayer(open);
 
   return (
     <>
@@ -67,67 +118,33 @@ export function AdminChrome() {
         </button>
       </header>
 
-      {open ? (
-        <button
-          type="button"
-          aria-label="Close menu"
-          className="fixed inset-0 z-40 bg-black/70 md:hidden"
-          onClick={() => setOpen(false)}
-        />
-      ) : null}
-
-      <aside
-        className={cn(
-          "fixed top-0 bottom-0 z-50 flex w-[min(18rem,86vw)] flex-col border-r border-border bg-[#141416] pt-[env(safe-area-inset-top)] shadow-2xl transition-[left] duration-200 md:sticky md:left-0 md:top-0 md:z-0 md:h-dvh md:w-60 md:pt-0 md:shadow-none",
-          open ? "left-0" : "-left-full md:left-0",
-        )}
-        aria-hidden={mobile && !open}
-      >
-        <div className="hidden h-14 items-center px-3 md:flex">
-          <BrandLogo href="/admin" size="admin" imgClassName="max-w-[168px] sm:max-w-[176px]" />
-        </div>
-        <div className="flex h-14 items-center justify-between px-3 md:hidden">
-          <BrandLogo href="/admin" size="admin" imgClassName="max-w-[150px]" />
-          <button
-            type="button"
-            aria-label="Close menu"
-            onClick={() => setOpen(false)}
-            className="inline-flex h-11 w-11 min-h-0 items-center justify-center"
-          >
-            <X className="h-5 w-5" />
-          </button>
-        </div>
-        <nav className="flex flex-1 flex-col gap-1 overflow-y-auto p-2">
-          {links.map((link) => {
-            const active =
-              link.href === "/admin"
-                ? pathname === "/admin" || pathname === "/admin/"
-                : pathname.startsWith(link.href);
-            const Icon = link.icon;
-            return (
-              <Link
-                key={link.href}
-                href={link.href}
-                onClick={() => setOpen(false)}
-                className={cn(
-                  "flex min-h-11 items-center gap-2 rounded-lg px-3 text-sm text-muted-foreground hover:bg-secondary hover:text-foreground",
-                  active && "bg-secondary text-foreground",
-                )}
-              >
-                <Icon className="h-4 w-4" />
-                {link.label}
-              </Link>
-            );
-          })}
-          <InstallAdminAppButton />
-        </nav>
-        <form action="/api/admin/logout" method="post" className="p-2">
-          <button className="flex h-11 w-full items-center gap-2 rounded-lg px-3 text-sm text-muted-foreground hover:bg-secondary hover:text-foreground">
-            <LogOut className="h-4 w-4" />
-            Logout
-          </button>
-        </form>
+      <aside className="sticky top-0 z-0 hidden h-dvh w-60 shrink-0 flex-col border-r border-border bg-[#141416] md:flex">
+        <AdminNavBody pathname={pathname} showMobileHeader={false} onClose={() => setOpen(false)} />
       </aside>
+
+      <Portal>
+        {open ? (
+          <div
+            data-modal-root=""
+            className="fixed inset-0 z-[10000] md:hidden"
+            style={{ isolation: "isolate", zIndex: 10000, transform: "translateZ(0)" }}
+          >
+            <button
+              type="button"
+              aria-label="Close menu"
+              className="absolute inset-0 bg-black/70"
+              onClick={() => setOpen(false)}
+            />
+            <aside
+              className="absolute top-0 bottom-0 left-0 flex w-[min(18rem,86vw)] flex-col border-r border-border bg-[#141416] pt-[env(safe-area-inset-top)] shadow-2xl"
+              role="dialog"
+              aria-modal="true"
+            >
+              <AdminNavBody pathname={pathname} showMobileHeader onClose={() => setOpen(false)} />
+            </aside>
+          </div>
+        ) : null}
+      </Portal>
     </>
   );
 }

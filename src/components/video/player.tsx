@@ -28,6 +28,7 @@ type Props = {
   onPreviewPlay?: () => void;
   onUnlock?: () => void;
   onUnlockDismiss?: () => void;
+  overlayOpen?: boolean;
 };
 
 function clamp(value: number, min: number, max: number) {
@@ -54,6 +55,7 @@ export function VideoPlayer({
   onPreviewPlay,
   onUnlock,
   onUnlockDismiss,
+  overlayOpen = false,
 }: Props) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const shellRef = useRef<HTMLDivElement>(null);
@@ -102,6 +104,11 @@ export function VideoPlayer({
       setMode("loading");
     }
   }, [unlocked, src, processing, width, height]);
+
+  useEffect(() => {
+    if (!overlayOpen) return;
+    videoRef.current?.pause();
+  }, [overlayOpen]);
 
   const previewLen = mediaDuration > 0 ? mediaDuration : Math.max(0, previewDurationSec);
   const previewStart = unlocked ? 0 : Math.max(0, previewStartSec);
@@ -419,7 +426,7 @@ export function VideoPlayer({
         ) : null}
       </div>
 
-      <div className="relative z-[90] mt-2 flex items-center justify-between text-[12px] text-[#A1A1AA]">
+      <div className="relative mt-2 flex items-center justify-between text-[12px] text-[#A1A1AA]">
         <span>
           {formatDuration(timelineCurrent)} / {formatDuration(fullDuration)}
         </span>
@@ -460,7 +467,7 @@ export function VideoPlayer({
           const step = event.key === "ArrowRight" ? 1 : -1;
           applyTimelineSeek((timelineCurrent + step) / Math.max(fullDuration, 1), false);
         }}
-        className="relative z-[90] mt-1.5 h-5 w-full cursor-pointer touch-none select-none"
+        className="relative mt-1.5 h-5 w-full cursor-pointer touch-none select-none"
       >
         <div className="absolute inset-x-0 top-1/2 h-1 -translate-y-1/2 overflow-visible rounded-full bg-[#1F1F23]">
           {lockedBeforePct > 0 ? (

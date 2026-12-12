@@ -6,6 +6,7 @@ import { PasswordField } from "@/components/auth/password-field";
 import { Input } from "@/components/ui/input";
 import { toast } from "sonner";
 import { BrandLogo } from "@/components/site/wordmark";
+import { ModalPortal } from "@/components/ui/portal";
 
 type Tab = "login" | "register";
 
@@ -22,8 +23,6 @@ export function AuthModal({ open, onClose, onAuthenticated }: Props) {
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [recoveryCodes, setRecoveryCodes] = useState<string[] | null>(null);
-
-  if (!open) return null;
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -56,8 +55,8 @@ export function AuthModal({ open, onClose, onAuthenticated }: Props) {
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
-      <div className="relative w-full max-w-[380px] rounded-2xl bg-[#1C1C20] p-5 shadow-2xl">
+    <ModalPortal open={open} onClose={onClose} className="max-w-[380px]">
+      <div className="relative w-full rounded-2xl bg-[#1C1C20] p-5 shadow-2xl">
         <button
           type="button"
           aria-label="Close"
@@ -140,6 +139,6 @@ export function AuthModal({ open, onClose, onAuthenticated }: Props) {
           </>
         )}
       </div>
-    </div>
+    </ModalPortal>
   );
 }

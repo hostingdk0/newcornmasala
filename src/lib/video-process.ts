@@ -5,10 +5,8 @@ import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/db";
 import {
   generatePreview,
-  generateThumbnail,
-  generateThumbnailOptions,
+  generateSuitableThumbnail,
   hasFfmpeg,
-  pickDefaultThumbnail,
   probeVideo,
   removeTemp,
 } from "@/lib/ffmpeg";
@@ -24,6 +22,31 @@ async function storePublicFile(key: string, filePath: string, mimeType: string) 
   const ok = await storage().exists({ key, bucket: "public" });
   if (!ok) throw new Error(`Stored file is not readable: ${key}`);
   return body.length;
+}
+
+function isValidImageBuffer(body: Buffer) {
+  if (body.length < 32) return false;
+  const jpeg = body[0] === 0xff && body[1] === 0xd8;
+  const png = body[0] === 0x89 && body[1] === 0x50 && body[2] === 0x4e && body[3] === 0x47;
+  const webp = body.toString("ascii", 0, 4) === "RIFF" && body.toString("ascii", 8, 12) === "WEBP";
+  return jpeg || png || webp;
+}
+
+async function assertReadableImage(key: string, bucket: "public" | "private") {
+  const exists = await storage().exists({ key, bucket });
+  if (!exists) throw new Error(`Thumbnail is missing from storage: ${key}`);
+  const stored = await storage().getObjectBuffer({ key, bucket });
+  if (!isValidImageBuffer(stored.body)) {
+    throw new Error("Thumbnail was stored but is not a readable image.");
+  }
+  return stored.sizeBytes;
+}
+
+function imageMimeFor(filePath: string) {
+  const ext = path.extname(filePath).toLowerCase();
+  if (ext === ".png") return "image/png";
+  if (ext === ".webp") return "image/webp";
+  return "image/jpeg";
 }
 
 export async function processVideoAssets(
@@ -104,8 +127,9 @@ export async function processVideoAssets(
       throw new Error("A playable preview file is required before this video can go public.");
     }
 
+    let previewPath: string | undefined;
     if (shouldPreview) {
-      let previewPath = options?.previewSourcePath;
+      previewPath = options?.previewSourcePath;
       let previewDuration = video.previewDurationSec;
       if (!previewPath) {
         if (!canTranscode) {
@@ -160,7 +184,6 @@ export async function processVideoAssets(
           .catch(() => {});
         await prisma.videoAsset.delete({ where: { id: asset.id } });
       }
-      await removeTemp(previewPath);
     }
 
     await prisma.video.update({
@@ -168,94 +191,112 @@ export async function processVideoAssets(
       data: { processingProgress: 55 },
     });
 
-    const wantOptions = options?.generateThumbnailOptions !== false;
     const customThumb = options?.thumbnailSourcePath;
+    const existingThumb = video.assets.find((a) => a.kind === "THUMBNAIL");
+    const wantAutoThumb = !customThumb && options?.generateThumbnailFromOriginal !== false;
     let selectedKey: string | null = null;
     let selectedSize = 0;
+    let selectedMime = "image/jpeg";
+    if (existingThumb && !wantAutoThumb && !customThumb) {
+      try {
+        selectedSize = await assertReadableImage(
+          existingThumb.storageKey,
+          existingThumb.bucket === "public" ? "public" : "private",
+        );
+        selectedKey = existingThumb.storageKey;
+        selectedMime = existingThumb.mimeType;
+      } catch {
+        selectedKey = null;
+      }
+    }
 
-    if (wantOptions && canTranscode) {
-      const optionsOut = await generateThumbnailOptions({
-        sourcePath,
-        startSec: video.previewStartSec,
-        durationSec: video.previewDurationSec,
-        count: 6,
-      });
-      const staleOptions = await prisma.videoAsset.findMany({
-        where: { videoId, kind: "THUMBNAIL_OPTION" },
-      });
-      for (const asset of staleOptions) {
-        await storage()
-          .deleteObject({
-            key: asset.storageKey,
-            bucket: asset.bucket === "public" ? "public" : "private",
-          })
-          .catch(() => {});
-        await prisma.videoAsset.delete({ where: { id: asset.id } }).catch(() => {});
-      }
-      const defaultPick = pickDefaultThumbnail(optionsOut);
-      for (const option of optionsOut) {
-        const key = `videos/${video.publicId}/thumb-${Math.round(option.atSec * 10)}-${Date.now()}.jpg`;
-        const size = await storePublicFile(key, option.path, "image/jpeg");
-        await prisma.videoAsset.create({
-          data: {
-            videoId,
-            kind: "THUMBNAIL_OPTION",
-            storageKey: key,
-            bucket: "public",
-            mimeType: "image/jpeg",
-            sizeBytes: size,
-            atSec: Math.round(option.atSec),
-            durationSec: Math.round(option.atSec),
-          },
-        });
-        if (option.path === defaultPick.path) {
-          selectedKey = key;
-          selectedSize = size;
-        }
-        await removeTemp(option.path);
-      }
+    const staleOptions = await prisma.videoAsset.findMany({
+      where: { videoId, kind: "THUMBNAIL_OPTION" },
+    });
+    for (const asset of staleOptions) {
+      await storage()
+        .deleteObject({
+          key: asset.storageKey,
+          bucket: asset.bucket === "public" ? "public" : "private",
+        })
+        .catch(() => {});
+      await prisma.videoAsset.delete({ where: { id: asset.id } }).catch(() => {});
     }
 
     if (customThumb) {
-      const key = `videos/${video.publicId}/thumbnail-custom-${Date.now()}.jpg`;
-      selectedSize = await storePublicFile(key, customThumb, "image/jpeg");
-      selectedKey = key;
-      await prisma.videoAsset.create({
-        data: {
-          videoId,
-          kind: "THUMBNAIL_OPTION",
-          storageKey: key,
-          bucket: "public",
-          mimeType: "image/jpeg",
-          sizeBytes: selectedSize,
-          atSec: 0,
-        },
+      const ext = path.extname(customThumb).toLowerCase() || ".jpg";
+      selectedMime = imageMimeFor(customThumb);
+      selectedKey = `videos/${video.publicId}/thumbnail-custom-${Date.now()}${ext}`;
+      selectedSize = await storePublicFile(selectedKey, customThumb, selectedMime);
+      await removeTemp(customThumb);
+    } else if (wantAutoThumb || !selectedKey) {
+      if (!canTranscode) {
+        throw new Error(
+          "FFmpeg is not available, so a thumbnail could not be generated. Upload a custom thumbnail.",
+        );
+      }
+      let thumbSource = previewPath;
+      let thumbStart = 0;
+      let thumbSpan = video.previewDurationSec;
+      let cleanupThumbSource = false;
+      if (!thumbSource) {
+        const latestPreview = await prisma.videoAsset.findFirst({
+          where: { videoId, kind: "PREVIEW" },
+          orderBy: { createdAt: "desc" },
+        });
+        if (latestPreview) {
+          const obj = await storage().getObjectBuffer({
+            key: latestPreview.storageKey,
+            bucket: latestPreview.bucket === "public" ? "public" : "private",
+          });
+          thumbSource = path.join(os.tmpdir(), `prev-thumb-${videoId}.mp4`);
+          await fs.promises.writeFile(thumbSource, obj.body);
+          cleanupThumbSource = true;
+          thumbSpan = latestPreview.durationSec || video.previewDurationSec;
+          thumbStart = 0;
+        } else {
+          thumbSource = sourcePath;
+          thumbStart = video.previewStartSec;
+          thumbSpan = video.previewDurationSec || Math.min(5, meta.durationSec || 5);
+        }
+      }
+      if (!thumbSource) {
+        throw new Error("A video file is required to generate a thumbnail.");
+      }
+      const generated = await generateSuitableThumbnail({
+        sourcePath: thumbSource,
+        startSec: thumbStart,
+        durationSec: thumbSpan,
       });
-    } else if (!selectedKey && canTranscode) {
-      const thumbPath = await generateThumbnail({
-        sourcePath,
-        atSec: Math.min(Math.max(video.previewStartSec, 1), Math.max(meta.durationSec - 1, 0)),
-      });
-      selectedKey = `videos/${video.publicId}/thumbnail.jpg`;
-      selectedSize = await storePublicFile(selectedKey, thumbPath, "image/jpeg");
-      await removeTemp(thumbPath);
+      selectedKey = `videos/${video.publicId}/thumbnail-${Date.now()}.jpg`;
+      selectedMime = "image/jpeg";
+      selectedSize = await storePublicFile(selectedKey, generated.path, selectedMime);
+      await removeTemp(generated.path);
+      if (cleanupThumbSource) await removeTemp(thumbSource);
     }
+
+    if (previewPath) await removeTemp(previewPath);
 
     if (!selectedKey) {
       throw new Error("A thumbnail could not be generated. Upload a JPEG thumbnail and retry.");
     }
 
+    await assertReadableImage(selectedKey, "public");
+
     const staleThumb = await prisma.videoAsset.findMany({ where: { videoId, kind: "THUMBNAIL" } });
-    await prisma.videoAsset.create({
-      data: {
-        videoId,
-        kind: "THUMBNAIL",
-        storageKey: selectedKey,
-        bucket: "public",
-        mimeType: "image/jpeg",
-        sizeBytes: selectedSize,
-      },
-    });
+    const alreadyRow = staleThumb.find((asset) => asset.storageKey === selectedKey);
+    if (!alreadyRow) {
+      await prisma.videoAsset.create({
+        data: {
+          videoId,
+          kind: "THUMBNAIL",
+          storageKey: selectedKey,
+          bucket: "public",
+          mimeType: selectedMime,
+          sizeBytes: selectedSize,
+        },
+      });
+    }
     for (const asset of staleThumb) {
       if (asset.storageKey !== selectedKey) {
         await storage()
@@ -265,7 +306,9 @@ export async function processVideoAssets(
           })
           .catch(() => {});
       }
-      await prisma.videoAsset.delete({ where: { id: asset.id } }).catch(() => {});
+      if (asset.storageKey !== selectedKey) {
+        await prisma.videoAsset.delete({ where: { id: asset.id } }).catch(() => {});
+      }
     }
 
     const ready = await prisma.video.findUnique({
@@ -275,9 +318,14 @@ export async function processVideoAssets(
     if (!ready?.assets.some((a) => a.kind === "PREVIEW")) {
       throw new Error("Preview file was not stored. The video cannot be published yet.");
     }
-    if (!ready.assets.some((a) => a.kind === "THUMBNAIL")) {
+    const readyThumb = ready.assets.find((a) => a.kind === "THUMBNAIL");
+    if (!readyThumb) {
       throw new Error("Thumbnail was not stored. The video cannot be published yet.");
     }
+    await assertReadableImage(
+      readyThumb.storageKey,
+      readyThumb.bucket === "public" ? "public" : "private",
+    );
 
     const publish =
       options?.publishWhenReady ||
@@ -340,7 +388,7 @@ export async function repairMissingThumbnails() {
     setTimeout(() => {
       processVideoAssets(video.id, {
         generatePreviewFromOriginal: !hasPreview,
-        generateThumbnailOptions: true,
+        generateThumbnailOptions: false,
         generateThumbnailFromOriginal: true,
       }).catch((error) => {
         console.error("Thumbnail repair failed", video.id, error);

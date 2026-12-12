@@ -85,6 +85,7 @@ export function VideoPageClient(props: Props) {
         onPreviewPlay={trackPreview}
         onUnlock={requestUnlock}
         onUnlockDismiss={() => setPayOpen(false)}
+        overlayOpen={payOpen}
       />
 
       <div className="mt-3 flex items-start justify-between gap-3">

@@ -183,8 +183,11 @@ export async function POST(request: NextRequest) {
     previewSourcePath,
     thumbnailSourcePath,
     generatePreviewFromOriginal: parsed.data.generatePreview || !previewSourcePath,
-    generateThumbnailFromOriginal: parsed.data.generateThumbnail && !thumbnailSourcePath,
-    generateThumbnailOptions: true,
+    generateThumbnailFromOriginal:
+      String(form.get("thumbnailMode") || "") !== "custom" &&
+      parsed.data.generateThumbnail &&
+      !thumbnailSourcePath,
+    generateThumbnailOptions: false,
     publishWhenReady: parsed.data.status === "PUBLISHED",
   });
 

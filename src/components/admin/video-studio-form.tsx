@@ -3,7 +3,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
-  Check,
   Copy,
   ExternalLink,
   ListVideo,
@@ -29,10 +28,9 @@ import {
 import type { ImageMeta, VideoMeta } from "@/lib/media-meta";
 import { toast } from "sonner";
 import { uploadFileInChunks } from "@/lib/chunked-upload";
+import { ModalPortal } from "@/components/ui/portal";
 
 type Category = { id: string; name: string; active?: boolean };
-
-type ThumbnailOption = { id: string; atSec: number; url: string };
 
 export type StudioExisting = {
   id: string;
@@ -54,8 +52,7 @@ export type StudioExisting = {
   processingError: string | null;
   durationSec: number;
   thumbnailUrl: string | null;
-  thumbnailOptions?: ThumbnailOption[];
-  selectedOptionId?: string | null;
+  thumbnailCustom?: boolean;
   previewUrl: string | null;
   originalUrl: string | null;
   originalName: string | null;
@@ -134,7 +131,7 @@ export function VideoStudioForm({
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [testOpen, setTestOpen] = useState(false);
   const [previewMode, setPreviewMode] = useState<"auto" | "custom">("auto");
-  const [autoThumb, setAutoThumb] = useState(!existing?.thumbnailUrl);
+  const [thumbMode, setThumbMode] = useState<"auto" | "custom">(existing?.thumbnailCustom ? "custom" : "auto");
 
   const [videoFile, setVideoFile] = useState<File | null>(null);
   const [videoMeta, setVideoMeta] = useState<VideoMeta | null>(null);
@@ -163,8 +160,7 @@ export function VideoStudioForm({
   const [processingProgress, setProcessingProgress] = useState(existing?.processingProgress || 0);
   const [processingError, setProcessingError] = useState(existing?.processingError || null);
   const [thumbExistingUrl, setThumbExistingUrl] = useState(existing?.thumbnailUrl || null);
-  const [thumbOptions, setThumbOptions] = useState<ThumbnailOption[]>(existing?.thumbnailOptions || []);
-  const [selectedOptionId, setSelectedOptionId] = useState<string | null>(existing?.selectedOptionId || null);
+  const [thumbCustom, setThumbCustom] = useState(Boolean(existing?.thumbnailCustom));
 
   const durationSec = videoMeta?.durationSec || existing?.durationSec || 0;
   const previewEnd = previewStartSec + previewDurationSec;
@@ -192,8 +188,7 @@ export function VideoStudioForm({
       setProcessingProgress(data.video.processingProgress);
       setProcessingError(data.video.processingError);
       if (data.video.thumbnailUrl) setThumbExistingUrl(data.video.thumbnailUrl);
-      if (Array.isArray(data.video.thumbnailOptions)) setThumbOptions(data.video.thumbnailOptions);
-      if (data.video.selectedOptionId) setSelectedOptionId(data.video.selectedOptionId);
+      if (typeof data.video.thumbnailCustom === "boolean") setThumbCustom(data.video.thumbnailCustom);
       if (
         data.video.processingStatus === "PROCESSING" ||
         data.video.processingStatus === "PENDING" ||
@@ -223,7 +218,13 @@ export function VideoStudioForm({
     setThumbFile(file);
     setThumbMeta(meta);
     setThumbUrl(url);
-    if (file) setAutoThumb(false);
+    if (file) {
+      setThumbMode("custom");
+      setThumbCustom(true);
+      return;
+    }
+    setThumbMode("auto");
+    setThumbCustom(false);
   }
 
   function assignPreview(file: File | null, meta: VideoMeta | null, url: string | null) {
@@ -231,47 +232,6 @@ export function VideoStudioForm({
     setPreviewFile(file);
     setPreviewMeta(meta);
     setPreviewObjectUrl(url);
-  }
-
-  async function selectGeneratedThumb(option: ThumbnailOption) {
-    const id = result?.id || existing?.id;
-    if (!id) {
-      setSelectedOptionId(option.id);
-      setThumbExistingUrl(option.url);
-      return;
-    }
-    const res = await fetch(`/api/admin/videos/${id}`, {
-      method: "PATCH",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ action: "select-thumbnail", assetId: option.id }),
-    });
-    if (!res.ok) {
-      toast.error("Could not select thumbnail.");
-      return;
-    }
-    setSelectedOptionId(option.id);
-    setThumbExistingUrl(option.url);
-    toast.success("Thumbnail selected");
-  }
-
-  async function regenerateThumbs() {
-    const id = result?.id || existing?.id;
-    if (!id) {
-      toast.error("Upload the video first, then regenerate thumbnails.");
-      return;
-    }
-    const res = await fetch(`/api/admin/videos/${id}`, {
-      method: "PATCH",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ action: "regenerate-thumbnails" }),
-    });
-    if (!res.ok) {
-      toast.error("Could not regenerate thumbnails.");
-      return;
-    }
-    setProcessing("PROCESSING");
-    setProcessingLabel("Processing");
-    toast.success("Generating thumbnails…");
   }
 
   function buildFormData(status: "DRAFT" | "PUBLISHED") {
@@ -289,9 +249,10 @@ export function VideoStudioForm({
     data.set("featured", featured ? "true" : "false");
     data.set("rightsConfirmed", "true");
     data.set("generatePreview", previewMode === "auto" ? "true" : "false");
-    data.set("generateThumbnail", autoThumb && !thumbFile ? "true" : "false");
+    data.set("thumbnailMode", thumbMode);
+    data.set("generateThumbnail", thumbMode === "auto" && !thumbFile ? "true" : "false");
     if (mode === "create" && customPublicId) data.set("customPublicId", customPublicId);
-    if (thumbFile) data.set("thumbnail", thumbFile);
+    if (thumbMode === "custom" && thumbFile) data.set("thumbnail", thumbFile);
     if (previewMode === "custom" && previewFile) data.set("previewFile", previewFile);
     return data;
   }
@@ -315,6 +276,10 @@ export function VideoStudioForm({
     }
     if (previewMode === "custom" && mode === "create" && !previewFile && !existing?.previewUrl) {
       toast.error("Upload a custom preview or switch to auto-generate.");
+      return false;
+    }
+    if (thumbMode === "custom" && !thumbFile && !thumbCustom && !thumbExistingUrl) {
+      toast.error("Upload a custom thumbnail or switch to auto-generate.");
       return false;
     }
     if (status === "PUBLISHED" && !rights && !rightsOk) {
@@ -551,19 +516,63 @@ export function VideoStudioForm({
 
         <div className="mt-4 grid gap-4 sm:grid-cols-2">
           <div>
-            <p className="mb-2 text-xs font-medium text-[#A1A1AA]">Custom thumbnail (optional)</p>
-            <ImageDropzone
-              file={thumbFile}
-              meta={thumbMeta}
-              objectUrl={thumbUrl}
-              existingUrl={thumbFile ? null : thumbExistingUrl}
-              existingName={existing?.thumbnailName}
-              maxBytes={maxImageBytes}
-              onSelect={assignThumb}
-            />
-            <p className="mt-2 text-xs text-[#A1A1AA]">
-              Leave empty to auto-generate six options from the preview.
-            </p>
+            <p className="mb-2 text-xs font-medium text-[#A1A1AA]">Thumbnail</p>
+            <div className="mb-2 grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  if (thumbFile) assignThumb(null, null, null);
+                  else setThumbMode("auto");
+                }}
+                className={`h-9 min-h-0 rounded-lg border text-xs ${thumbMode === "auto" ? "border-[#FF7A00] text-white" : "border-[#2C2C30] text-[#A1A1AA]"}`}
+              >
+                Auto-generate
+              </button>
+              <button
+                type="button"
+                onClick={() => setThumbMode("custom")}
+                className={`h-9 min-h-0 rounded-lg border text-xs ${thumbMode === "custom" ? "border-[#FF7A00] text-white" : "border-[#2C2C30] text-[#A1A1AA]"}`}
+              >
+                Upload Custom
+              </button>
+            </div>
+            {thumbMode === "auto" ? (
+              thumbExistingUrl ? (
+                <div className="overflow-hidden rounded-xl border border-[#2C2C30] bg-[#0c0c0e]">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={thumbExistingUrl} alt="" className="aspect-video w-full object-cover" />
+                  <p className="px-3 py-2 text-xs text-[#A1A1AA]">
+                    {processing === "PROCESSING" || processing === "PENDING"
+                      ? "Updating thumbnail from the preview…"
+                      : "Auto-generated from preview"}
+                  </p>
+                </div>
+              ) : (
+                <div className="flex min-h-[140px] flex-col items-center justify-center rounded-xl border border-dashed border-[#2C2C30] bg-[#0c0c0e] px-3 text-center">
+                  <span className="mb-2 flex h-10 w-10 items-center justify-center rounded-full bg-[#FF7A00]/12 text-[#FF7A00]">
+                    <WandSparkles className="h-5 w-5" />
+                  </span>
+                  <p className="text-sm font-medium text-white">
+                    {processing === "PROCESSING" || processing === "PENDING"
+                      ? "Generating thumbnail…"
+                      : "Auto-generate"}
+                  </p>
+                  <p className="mt-1 text-xs text-[#A1A1AA]">
+                    A non-black frame is taken from the preview
+                  </p>
+                </div>
+              )
+            ) : (
+              <ImageDropzone
+                file={thumbFile}
+                meta={thumbMeta}
+                objectUrl={thumbUrl}
+                existingUrl={thumbFile ? null : thumbCustom ? thumbExistingUrl : null}
+                existingName={existing?.thumbnailName}
+                maxBytes={maxImageBytes}
+                onSelect={assignThumb}
+              />
+            )}
           </div>
           <div>
             <p className="mb-2 text-xs font-medium text-[#A1A1AA]">Preview video</p>
@@ -608,59 +617,6 @@ export function VideoStudioForm({
             )}
           </div>
         </div>
-      </Section>
-
-      <Section title="Thumbnail options">
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-          <p className="text-xs text-[#A1A1AA]">
-            Six frames from the preview. Select one or upload a custom image above.
-          </p>
-          <Button
-            type="button"
-            variant="secondary"
-            className="h-9 min-h-0"
-            onClick={regenerateThumbs}
-            disabled={busy || processing === "PROCESSING"}
-          >
-            Regenerate Thumbnails
-          </Button>
-        </div>
-        {thumbOptions.length === 0 ? (
-          <p className="rounded-lg border border-dashed border-[#2C2C30] px-3 py-6 text-center text-sm text-[#A1A1AA]">
-            {processing === "PROCESSING" || processing === "PENDING"
-              ? "Generating thumbnail options…"
-              : "Thumbnails appear here after the video is processed."}
-          </p>
-        ) : (
-          <div className="grid grid-cols-2 gap-3 md:grid-cols-3">
-            {thumbOptions.map((option) => {
-              const selected = selectedOptionId === option.id;
-              return (
-                <button
-                  key={option.id}
-                  type="button"
-                  onClick={() => selectGeneratedThumb(option)}
-                  className={`min-h-0 overflow-hidden rounded-xl border-2 bg-[#0c0c0e] text-left ${
-                    selected ? "border-[#FF7A00]" : "border-transparent"
-                  }`}
-                >
-                  <span className="relative block aspect-video">
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img src={option.url} alt="" className="h-full w-full object-cover" />
-                    {selected ? (
-                      <span className="absolute top-1.5 right-1.5 flex h-6 w-6 items-center justify-center rounded-full bg-[#FF7A00]">
-                        <Check className="h-3.5 w-3.5 text-white" />
-                      </span>
-                    ) : null}
-                  </span>
-                  <span className="block px-2 py-1.5 text-center text-xs text-[#A1A1AA]">
-                    {formatDuration(option.atSec)}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        )}
       </Section>
 
       <Section title="Video Information">
@@ -853,9 +809,8 @@ export function VideoStudioForm({
         </div>
       </div>
 
-      {confirmOpen ? (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
-          <div className="w-full max-w-md rounded-2xl bg-[#1C1C20] p-5">
+      <ModalPortal open={confirmOpen} onClose={() => setConfirmOpen(false)} className="max-w-md">
+          <div className="w-full rounded-2xl bg-[#1C1C20] p-5">
             <div className="flex items-start justify-between gap-3">
               <h3 className="text-lg font-semibold">Confirm publishing</h3>
               <button type="button" onClick={() => setConfirmOpen(false)} className="inline-flex h-8 w-8 min-h-0 items-center justify-center text-[#A1A1AA]">
@@ -891,27 +846,26 @@ export function VideoStudioForm({
               </Button>
             </div>
           </div>
-        </div>
-      ) : null}
+      </ModalPortal>
 
-      {testOpen && testSrc ? (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
-          <div className="w-full max-w-2xl overflow-hidden rounded-2xl bg-[#1C1C20]">
+      <ModalPortal open={Boolean(testOpen && testSrc)} onClose={() => setTestOpen(false)} className="max-w-2xl">
+          <div className="w-full overflow-hidden rounded-2xl bg-[#1C1C20]">
             <div className="flex items-center justify-between px-4 py-3">
               <p className="text-sm font-medium">Test Preview · {formatDuration(previewStartSec)}–{formatDuration(previewEnd)}</p>
               <button type="button" onClick={() => setTestOpen(false)} className="inline-flex h-8 w-8 min-h-0 items-center justify-center text-[#A1A1AA]">
                 <X className="h-4 w-4" />
               </button>
             </div>
-            <TestPreviewPlayer
-              src={testSrc}
-              startSec={previewStartSec}
-              durationSec={previewDurationSec}
-              useNativeRange={previewMode === "custom" && Boolean(previewFile || existing?.previewUrl)}
-            />
+            {testSrc ? (
+              <TestPreviewPlayer
+                src={testSrc}
+                startSec={previewStartSec}
+                durationSec={previewDurationSec}
+                useNativeRange={previewMode === "custom" && Boolean(previewFile || existing?.previewUrl)}
+              />
+            ) : null}
           </div>
-        </div>
-      ) : null}
+      </ModalPortal>
     </form>
   );
 }

@@ -275,23 +275,24 @@ async function frameLooksBlank(file: string) {
   const stat = await fs.promises.stat(file).catch(() => null);
   if (!stat || stat.size < 2800) return true;
   try {
-    const { stdout } = await run(ffprobeBin(), [
+    const { stderr } = await run(ffmpegBin(), [
       "-v",
-      "error",
-      "-f",
-      "lavfi",
+      "info",
       "-i",
-      `movie=${file.replace(/\\/g, "/")}`,
-      "-show_entries",
-      "frame_tags=lavfi.r128.I",
-      "-of",
-      "csv=p=0",
+      file,
+      "-vf",
+      "blackframe=amount=80:threshold=32",
+      "-f",
+      "null",
+      process.platform === "win32" ? "NUL" : "/dev/null",
     ]);
-    void stdout;
+    const match = [...stderr.matchAll(/pblack:\s*([\d.]+)/g)].pop();
+    if (match && Number(match[1]) >= 80) return true;
+    if (stat.size < 3500 && !match) return true;
+    return false;
   } catch {
-    // Size heuristic is enough when signalstats is unavailable.
+    return stat.size < 4000;
   }
-  return stat.size < 3500;
 }
 
 export async function generateThumbnailOptions(input: {
@@ -348,6 +349,45 @@ export function pickDefaultThumbnail(options: { path: string; atSec: number }[])
     const sb = fs.statSync(b.path).size;
     return sb - sa;
   })[0];
+}
+
+export async function generateSuitableThumbnail(input: {
+  sourcePath: string;
+  startSec?: number;
+  durationSec?: number;
+}): Promise<{ path: string; atSec: number }> {
+  const start = Math.max(0, input.startSec ?? 0);
+  const probed = input.durationSec && input.durationSec > 0 ? input.durationSec : Math.max((await probeDuration(input.sourcePath)) - start, 0);
+  const span = Math.max(probed || 4, 0.4);
+  const ratios = [0.18, 0.34, 0.5, 0.66, 0.82, 0.08, 0.92];
+  const kept: { path: string; atSec: number; size: number }[] = [];
+
+  for (const ratio of ratios) {
+    const atSec = start + span * ratio;
+    let pathOut = "";
+    try {
+      pathOut = await generateThumbnail({ sourcePath: input.sourcePath, atSec });
+      if (await frameLooksBlank(pathOut)) {
+        await removeTemp(pathOut);
+        continue;
+      }
+      const size = (await fs.promises.stat(pathOut)).size;
+      kept.push({ path: pathOut, atSec, size });
+    } catch {
+      if (pathOut) await removeTemp(pathOut);
+    }
+  }
+
+  if (kept.length === 0) {
+    const atSec = start + Math.min(1, span / 2);
+    const fallback = await generateThumbnail({ sourcePath: input.sourcePath, atSec });
+    return { path: fallback, atSec };
+  }
+
+  kept.sort((a, b) => b.size - a.size);
+  const best = kept[0];
+  await Promise.all(kept.slice(1).map((item) => removeTemp(item.path)));
+  return { path: best.path, atSec: Math.round(best.atSec * 10) / 10 };
 }
 
 export async function writeTempFile(buffer: Buffer, ext: string): Promise<string> {

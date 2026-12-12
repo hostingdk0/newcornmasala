@@ -12,7 +12,7 @@ import { rupeesToPaise } from "@/lib/utils";
 import { startBackgroundProcessing } from "@/lib/video-process";
 import { processingLabel } from "@/lib/processing-label";
 import { storage } from "@/lib/storage";
-import { assetUrl, selectedThumbnailOptionId, thumbnailOptions } from "@/lib/video-view";
+import { assetUrl, isCustomThumbnailKey, selectedThumbnailOptionId, thumbnailOptions } from "@/lib/video-view";
 import { ALLOWED_IMAGE_TYPES, ALLOWED_VIDEO_TYPES } from "@/lib/validation";
 import { resolveAdminVideoSource, writeIncomingFile } from "@/lib/write-incoming-file";
 
@@ -60,6 +60,7 @@ function serializeVideo(video: {
     categoryId: video.categoryId,
     url: `/${video.publicId}`,
     thumbnailUrl: assetUrl(assets, "THUMBNAIL", 86400),
+    thumbnailCustom: assets.some((asset) => asset.kind === "THUMBNAIL" && isCustomThumbnailKey(asset.storageKey)),
     hasPreview: assets.some((asset) => asset.kind === "PREVIEW"),
     thumbnailOptions: thumbnailOptions(assets),
     selectedOptionId: selectedThumbnailOptionId(assets),
@@ -132,7 +133,7 @@ export async function PATCH(
     const form = await request.formData();
     const action = String(form.get("action") || "update");
     if (action === "retry-processing") {
-      startBackgroundProcessing(id, { generatePreviewFromOriginal: true, generateThumbnailOptions: true });
+      startBackgroundProcessing(id, { generatePreviewFromOriginal: true, generateThumbnailFromOriginal: true, generateThumbnailOptions: false });
       return NextResponse.json({ ok: true, processingStatus: "PROCESSING" });
     }
     if (action === "replace-video" || action === "replace-thumbnail") {
@@ -161,9 +162,13 @@ export async function PATCH(
         startBackgroundProcessing(id, { sourcePath: tmp, generatePreviewFromOriginal: true });
         return NextResponse.json({ ok: true });
       }
-      const key = `videos/${video.publicId}/thumbnail-${Date.now()}.jpg`;
+      const key = `videos/${video.publicId}/thumbnail-custom-${Date.now()}.jpg`;
       const body = Buffer.from(await file.arrayBuffer());
       await storage().putObject({ key, bucket: "public", body, mimeType: file.type || "image/jpeg" });
+      const stored = await storage().getObjectBuffer({ key, bucket: "public" });
+      if (stored.sizeBytes < 32) {
+        return NextResponse.json({ error: "Thumbnail was not stored." }, { status: 500 });
+      }
       await prisma.videoAsset.deleteMany({ where: { videoId: id, kind: "THUMBNAIL" } });
       await prisma.videoAsset.create({
         data: {
@@ -172,9 +177,10 @@ export async function PATCH(
           storageKey: key,
           bucket: "public",
           mimeType: file.type || "image/jpeg",
-          sizeBytes: body.length,
+          sizeBytes: stored.sizeBytes,
         },
       });
+      bumpHomepage(video.publicId);
       return NextResponse.json({ ok: true });
     }
 
@@ -218,6 +224,7 @@ export async function PATCH(
 
     const previewFile = form.get("previewFile") as File | null;
     const thumbFile = form.get("thumbnail") as File | null;
+    const thumbnailMode = String(form.get("thumbnailMode") || (form.get("generateThumbnail") === "false" ? "custom" : "auto"));
     let sourcePath: string | undefined;
     let previewSourcePath: string | undefined;
     let thumbnailSourcePath: string | undefined;
@@ -271,15 +278,26 @@ export async function PATCH(
       include: { assets: true },
     });
 
+    const hasThumb = video.assets.some((asset) => asset.kind === "THUMBNAIL");
+    const hadCustom = video.assets.some(
+      (asset) => asset.kind === "THUMBNAIL" && isCustomThumbnailKey(asset.storageKey),
+    );
+    const wantAutoThumb = thumbnailMode === "auto" && !thumbnailSourcePath;
+    const regenerateAutoThumb = wantAutoThumb && (replaceOriginal || previewChanged || !hasThumb || hadCustom);
     const shouldProcess =
-      replaceOriginal || Boolean(previewSourcePath) || previewChanged || Boolean(thumbnailSourcePath);
+      replaceOriginal ||
+      Boolean(previewSourcePath) ||
+      previewChanged ||
+      Boolean(thumbnailSourcePath) ||
+      regenerateAutoThumb;
     if (shouldProcess) {
       startBackgroundProcessing(id, {
         sourcePath,
         previewSourcePath,
         thumbnailSourcePath,
         generatePreviewFromOriginal: Boolean(previewSourcePath) ? false : replaceOriginal || previewChanged,
-        generateThumbnailFromOriginal: Boolean(thumbnailSourcePath) ? false : replaceOriginal,
+        generateThumbnailFromOriginal: Boolean(thumbnailSourcePath) ? false : regenerateAutoThumb,
+        generateThumbnailOptions: false,
       });
     }
 
@@ -296,13 +314,13 @@ export async function PATCH(
 
   const body = await request.json().catch(() => ({}));
   if (body.action === "retry-processing") {
-    startBackgroundProcessing(id, { generatePreviewFromOriginal: true, generateThumbnailOptions: true });
+    startBackgroundProcessing(id, { generatePreviewFromOriginal: true, generateThumbnailFromOriginal: true, generateThumbnailOptions: false });
     return NextResponse.json({ ok: true, processingStatus: "PROCESSING" });
   }
   if (body.action === "regenerate-thumbnails") {
     startBackgroundProcessing(id, {
       generatePreviewFromOriginal: !video.assets.some((asset) => asset.kind === "PREVIEW"),
-      generateThumbnailOptions: true,
+      generateThumbnailOptions: false,
       generateThumbnailFromOriginal: true,
     });
     return NextResponse.json({ ok: true, processingStatus: "PROCESSING" });
