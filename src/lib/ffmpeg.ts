@@ -27,24 +27,45 @@ function ensureExecutable(bin: string) {
   }
 }
 
+let ffmpegChain = Promise.resolve();
+
+function withFfmpegLock<T>(fn: () => Promise<T>): Promise<T> {
+  const next = ffmpegChain.then(fn, fn);
+  ffmpegChain = next.then(
+    () => undefined,
+    () => undefined,
+  );
+  return next;
+}
+
 function run(bin: string, args: string[]): Promise<{ stdout: string; stderr: string }> {
   ensureExecutable(bin);
-  return new Promise((resolve, reject) => {
-    const child = spawn(bin, args, { windowsHide: true });
-    let stdout = "";
-    let stderr = "";
-    child.stdout.on("data", (d) => {
-      stdout += d.toString();
-    });
-    child.stderr.on("data", (d) => {
-      stderr += d.toString();
-    });
-    child.on("error", reject);
-    child.on("close", (code) => {
-      if (code === 0) resolve({ stdout, stderr });
-      else reject(new Error(`${path.basename(bin)} failed (${code}): ${stderr.slice(-800)}`));
-    });
-  });
+  return withFfmpegLock(
+    () =>
+      new Promise((resolve, reject) => {
+        const child = spawn(bin, args, { windowsHide: true });
+        let stdout = "";
+        let stderr = "";
+        const timer = setTimeout(() => {
+          child.kill("SIGKILL");
+        }, 120_000);
+        child.stdout.on("data", (d) => {
+          stdout += d.toString();
+        });
+        child.stderr.on("data", (d) => {
+          stderr += d.toString();
+        });
+        child.on("error", (error) => {
+          clearTimeout(timer);
+          reject(error);
+        });
+        child.on("close", (code) => {
+          clearTimeout(timer);
+          if (code === 0) resolve({ stdout, stderr });
+          else reject(new Error(`${path.basename(bin)} failed (${code}): ${stderr.slice(-800)}`));
+        });
+      }),
+  );
 }
 
 async function runFirst(bin: string, attempts: string[][]): Promise<void> {
@@ -122,7 +143,7 @@ export async function generatePreview(input: {
   const length = String(Math.max(1, input.durationSec));
   const bin = ffmpegBin();
   // Commas in filter expressions must be escaped. Quotes are literal when spawned without a shell.
-  const scale = "scale=w=min(1280\\,iw):h=-2";
+  const scale = "scale=w=min(1280\\,iw):h=-2,scale=trunc(iw/2)*2:trunc(ih/2)*2";
   await runFirst(bin, [
     [
       "-y",
@@ -227,32 +248,76 @@ export async function generatePreview(input: {
       "+faststart",
       out,
     ],
+    [
+      "-y",
+      "-i",
+      input.sourcePath,
+      "-ss",
+      start,
+      "-t",
+      length,
+      "-vf",
+      "scale=trunc(iw/2)*2:trunc(ih/2)*2",
+      "-c:v",
+      "libx264",
+      "-profile:v",
+      "baseline",
+      "-level",
+      "3.1",
+      "-preset",
+      "ultrafast",
+      "-pix_fmt",
+      "yuv420p",
+      "-an",
+      "-movflags",
+      "+faststart",
+      out,
+    ],
   ]);
   const durationSec = await probeDuration(out);
   if (!durationSec) throw new Error("Preview file was created but duration could not be read.");
   return { path: out, durationSec };
 }
 
+function clampSeek(atSec: number, durationSec: number) {
+  const requested = Number.isFinite(atSec) ? Math.max(0, atSec) : 0;
+  if (!(durationSec > 0.2)) return requested;
+  return Math.min(requested, Math.max(durationSec - 0.2, 0));
+}
+
 export async function generateThumbnail(input: {
   sourcePath: string;
   atSec?: number;
+  durationSec?: number;
 }): Promise<string> {
   const out = path.join(os.tmpdir(), `mc-thumb-${crypto.randomUUID()}.jpg`);
-  const start = String(Math.max(0, input.atSec ?? 1));
+  const durationSec =
+    input.durationSec && input.durationSec > 0
+      ? input.durationSec
+      : await probeDuration(input.sourcePath).catch(() => 0);
+  const start = clampSeek(input.atSec ?? 0.4, durationSec).toFixed(3);
   const bin = ffmpegBin();
+  const even = "scale=trunc(iw/2)*2:trunc(ih/2)*2";
   await runFirst(bin, [
     [
       "-y",
-      "-ss",
-      start,
       "-i",
       input.sourcePath,
+      "-ss",
+      start,
+      "-an",
+      "-map",
+      "0:v:0",
       "-frames:v",
       "1",
+      "-f",
+      "image2",
+      "-update",
+      "1",
       "-q:v",
-      "3",
+      "2",
       "-vf",
-      "scale=w=min(1280\\,iw):h=-2,format=yuvj420p",
+      even,
       out,
     ],
     [
@@ -261,7 +326,46 @@ export async function generateThumbnail(input: {
       start,
       "-i",
       input.sourcePath,
+      "-an",
       "-frames:v",
+      "1",
+      "-f",
+      "image2",
+      "-update",
+      "1",
+      "-q:v",
+      "2",
+      "-vf",
+      `${even},format=yuvj420p`,
+      out,
+    ],
+    [
+      "-y",
+      "-i",
+      input.sourcePath,
+      "-an",
+      "-frames:v",
+      "1",
+      "-f",
+      "image2",
+      "-update",
+      "1",
+      "-q:v",
+      "3",
+      "-vf",
+      even,
+      out,
+    ],
+    [
+      "-y",
+      "-i",
+      input.sourcePath,
+      "-an",
+      "-frames:v",
+      "1",
+      "-f",
+      "image2",
+      "-update",
       "1",
       "-q:v",
       "3",
@@ -273,26 +377,7 @@ export async function generateThumbnail(input: {
 
 async function frameLooksBlank(file: string) {
   const stat = await fs.promises.stat(file).catch(() => null);
-  if (!stat || stat.size < 2800) return true;
-  try {
-    const { stderr } = await run(ffmpegBin(), [
-      "-v",
-      "info",
-      "-i",
-      file,
-      "-vf",
-      "blackframe=amount=80:threshold=32",
-      "-f",
-      "null",
-      process.platform === "win32" ? "NUL" : "/dev/null",
-    ]);
-    const match = [...stderr.matchAll(/pblack:\s*([\d.]+)/g)].pop();
-    if (match && Number(match[1]) >= 80) return true;
-    if (stat.size < 3500 && !match) return true;
-    return false;
-  } catch {
-    return stat.size < 4000;
-  }
+  return !stat || stat.size < 4000;
 }
 
 export async function generateThumbnailOptions(input: {
@@ -356,37 +441,35 @@ export async function generateSuitableThumbnail(input: {
   startSec?: number;
   durationSec?: number;
 }): Promise<{ path: string; atSec: number }> {
+  const durationSec = await probeDuration(input.sourcePath).catch(() => 0);
   const start = Math.max(0, input.startSec ?? 0);
-  const probed = input.durationSec && input.durationSec > 0 ? input.durationSec : Math.max((await probeDuration(input.sourcePath)) - start, 0);
-  const span = Math.max(probed || 4, 0.4);
-  const ratios = [0.18, 0.34, 0.5, 0.66, 0.82, 0.08, 0.92];
-  const kept: { path: string; atSec: number; size: number }[] = [];
+  const span = Math.max(input.durationSec && input.durationSec > 0 ? input.durationSec : Math.max(durationSec - start, 0.4), 0.4);
+  const ratios = [0.25, 0.5, 0.12, 0];
+  const kept: { path: string; atSec: number; size: number; blank: boolean }[] = [];
 
   for (const ratio of ratios) {
-    const atSec = start + span * ratio;
+    const atSec = clampSeek(start + span * ratio, durationSec);
     let pathOut = "";
     try {
-      pathOut = await generateThumbnail({ sourcePath: input.sourcePath, atSec });
-      if (await frameLooksBlank(pathOut)) {
-        await removeTemp(pathOut);
-        continue;
-      }
+      pathOut = await generateThumbnail({ sourcePath: input.sourcePath, atSec, durationSec });
       const size = (await fs.promises.stat(pathOut)).size;
-      kept.push({ path: pathOut, atSec, size });
+      kept.push({ path: pathOut, atSec, size, blank: await frameLooksBlank(pathOut) });
     } catch {
       if (pathOut) await removeTemp(pathOut);
     }
   }
 
-  if (kept.length === 0) {
-    const atSec = start + Math.min(1, span / 2);
-    const fallback = await generateThumbnail({ sourcePath: input.sourcePath, atSec });
+  const usable = kept.filter((item) => !item.blank);
+  const pool = usable.length ? usable : kept;
+  if (pool.length === 0) {
+    const atSec = clampSeek(start + Math.min(1, span / 2), durationSec);
+    const fallback = await generateThumbnail({ sourcePath: input.sourcePath, atSec, durationSec });
     return { path: fallback, atSec };
   }
 
-  kept.sort((a, b) => b.size - a.size);
-  const best = kept[0];
-  await Promise.all(kept.slice(1).map((item) => removeTemp(item.path)));
+  pool.sort((a, b) => b.size - a.size);
+  const best = pool[0];
+  await Promise.all(kept.filter((item) => item.path !== best.path).map((item) => removeTemp(item.path)));
   return { path: best.path, atSec: Math.round(best.atSec * 10) / 10 };
 }
 

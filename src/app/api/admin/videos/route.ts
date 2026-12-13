@@ -188,6 +188,7 @@ export async function POST(request: NextRequest) {
       parsed.data.generateThumbnail &&
       !thumbnailSourcePath,
     generateThumbnailOptions: false,
+    thumbnailSourceIsCustom: String(form.get("thumbnailMode") || "") === "custom",
     publishWhenReady: parsed.data.status === "PUBLISHED",
   });
 

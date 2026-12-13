@@ -22,14 +22,19 @@ export async function writeAudit(input: {
 
   if (!isDatabaseEnabled()) return;
 
-  await prisma.auditLog.create({
-    data: {
-      adminId: input.adminId ?? null,
-      action: input.action,
-      entityType: input.entityType,
-      entityId: input.entityId,
-      metadata: (input.metadata as Prisma.InputJsonValue | undefined) ?? undefined,
-      ipHash,
-    },
-  });
+  const adminId = input.adminId && input.adminId !== "env-admin" ? input.adminId : null;
+  try {
+    await prisma.auditLog.create({
+      data: {
+        adminId,
+        action: input.action,
+        entityType: input.entityType,
+        entityId: input.entityId,
+        metadata: (input.metadata as Prisma.InputJsonValue | undefined) ?? undefined,
+        ipHash,
+      },
+    });
+  } catch (error) {
+    console.error("Audit log write failed", error);
+  }
 }

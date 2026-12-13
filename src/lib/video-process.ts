@@ -15,6 +15,14 @@ import { processingLabel } from "@/lib/processing-label";
 
 export { processingLabel };
 
+function safeRevalidatePath(pathname: string) {
+  try {
+    revalidatePath(pathname);
+  } catch {
+    // Background processing runs after the request store is gone.
+  }
+}
+
 async function storePublicFile(key: string, filePath: string, mimeType: string) {
   const body = await fs.promises.readFile(filePath);
   if (body.length < 32) throw new Error(`Generated file is empty: ${key}`);
@@ -60,6 +68,7 @@ export async function processVideoAssets(
     generateThumbnailOptions?: boolean;
     publishWhenReady?: boolean;
     selectThumbnailAtSec?: number;
+    thumbnailSourceIsCustom?: boolean;
   },
 ) {
   const video = await prisma.video.findUnique({
@@ -122,7 +131,9 @@ export async function processVideoAssets(
     });
 
     const shouldPreview =
-      options?.generatePreviewFromOriginal !== false || Boolean(options?.previewSourcePath);
+      Boolean(options?.previewSourcePath) ||
+      options?.generatePreviewFromOriginal === true ||
+      (!existingPreview && options?.generatePreviewFromOriginal !== false);
     if (!shouldPreview && !existingPreview) {
       throw new Error("A playable preview file is required before this video can go public.");
     }
@@ -226,7 +237,8 @@ export async function processVideoAssets(
     if (customThumb) {
       const ext = path.extname(customThumb).toLowerCase() || ".jpg";
       selectedMime = imageMimeFor(customThumb);
-      selectedKey = `videos/${video.publicId}/thumbnail-custom-${Date.now()}${ext}`;
+      const tag = options?.thumbnailSourceIsCustom ? "thumbnail-custom" : "thumbnail";
+      selectedKey = `videos/${video.publicId}/${tag}-${Date.now()}${ext}`;
       selectedSize = await storePublicFile(selectedKey, customThumb, selectedMime);
       await removeTemp(customThumb);
     } else if (wantAutoThumb || !selectedKey) {
@@ -345,9 +357,9 @@ export async function processVideoAssets(
           : video.publishedAt,
       },
     });
-    revalidatePath("/");
-    revalidatePath(`/${video.publicId}`);
-    revalidatePath("/admin/videos");
+    safeRevalidatePath("/");
+    safeRevalidatePath(`/${video.publicId}`);
+    safeRevalidatePath("/admin/videos");
 
     if (tempOriginal && sourcePath) await removeTemp(sourcePath);
   } catch (error) {
@@ -363,14 +375,58 @@ export async function processVideoAssets(
   }
 }
 
-export function startBackgroundProcessing(
-  videoId: string,
-  options?: Parameters<typeof processVideoAssets>[1],
-) {
+type ProcessOptions = Parameters<typeof processVideoAssets>[1];
+const pendingProcess = new Map<string, ProcessOptions[]>();
+const runningProcess = new Set<string>();
+
+function isPreviewOnly(options?: ProcessOptions) {
+  return Boolean(
+    options &&
+      !options.sourcePath &&
+      !options.previewSourcePath &&
+      !options.thumbnailSourcePath &&
+      options.generatePreviewFromOriginal,
+  );
+}
+
+function enqueueProcessing(videoId: string, options?: ProcessOptions) {
+  const queue = pendingProcess.get(videoId) || [];
+  const last = queue[queue.length - 1];
+  if (last && isPreviewOnly(last) && isPreviewOnly(options)) {
+    queue[queue.length - 1] = options;
+  } else {
+    queue.push(options);
+  }
+  pendingProcess.set(videoId, queue);
+}
+
+async function pumpProcessing(videoId: string) {
+  if (runningProcess.has(videoId)) return;
+  runningProcess.add(videoId);
+  try {
+    while (true) {
+      const queue = pendingProcess.get(videoId);
+      if (!queue?.length) {
+        pendingProcess.delete(videoId);
+        break;
+      }
+      const options = queue.shift();
+      try {
+        await processVideoAssets(videoId, options);
+      } catch (error) {
+        console.error("Video processing failed", videoId, error);
+      }
+    }
+  } finally {
+    runningProcess.delete(videoId);
+    if (pendingProcess.get(videoId)?.length) void pumpProcessing(videoId);
+  }
+}
+
+export function startBackgroundProcessing(videoId: string, options?: ProcessOptions) {
+  enqueueProcessing(videoId, options);
   setTimeout(() => {
-    processVideoAssets(videoId, options).catch((error) => {
-      console.error("Video processing failed", videoId, error);
-    });
+    void pumpProcessing(videoId);
   }, 25);
 }
 

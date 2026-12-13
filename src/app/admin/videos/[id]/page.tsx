@@ -83,6 +83,8 @@ export default async function EditVideoPage({
           thumbnailUrl: assetUrl(video.assets, "THUMBNAIL", 86400),
           thumbnailCustom: Boolean(thumb && isCustomThumbnailKey(thumb.storageKey)),
           previewUrl: assetUrl(video.assets, "PREVIEW", 3600),
+          hasPreview: Boolean(preview),
+          hasOriginal: Boolean(original),
           originalUrl: assetUrl(video.assets, "ORIGINAL", 300),
           originalName: original ? basename(original.storageKey) : null,
           originalSize: original?.sizeBytes ?? null,

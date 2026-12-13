@@ -6,6 +6,7 @@ import {
   Copy,
   ExternalLink,
   ListVideo,
+  Loader2,
   Pencil,
   Plus,
   Share2,
@@ -29,6 +30,8 @@ import type { ImageMeta, VideoMeta } from "@/lib/media-meta";
 import { toast } from "sonner";
 import { uploadFileInChunks } from "@/lib/chunked-upload";
 import { ModalPortal } from "@/components/ui/portal";
+import { extractNonBlackThumbnail } from "@/lib/extract-thumbnail";
+import { defaultViralTitle, isDefaultViralTitle } from "@/lib/viral-title";
 
 type Category = { id: string; name: string; active?: boolean };
 
@@ -54,6 +57,8 @@ export type StudioExisting = {
   thumbnailUrl: string | null;
   thumbnailCustom?: boolean;
   previewUrl: string | null;
+  hasPreview?: boolean;
+  hasOriginal?: boolean;
   originalUrl: string | null;
   originalName: string | null;
   originalSize: number | null;
@@ -69,6 +74,8 @@ type UploadResult = {
   pricePaise: number;
   previewDurationSec: number;
 };
+
+type DraftRecord = { id: string; publicId: number; title: string };
 
 type Props = {
   mode: "create" | "edit";
@@ -91,6 +98,8 @@ function Section({ title, children }: { title: string; children: React.ReactNode
   );
 }
 
+const draftPromiseByMount = { current: null as Promise<DraftRecord | null> | null };
+
 export function VideoStudioForm({
   mode,
   categories,
@@ -103,9 +112,14 @@ export function VideoStudioForm({
   existing = null,
 }: Props) {
   const router = useRouter();
-  const xhrRef = useRef<XMLHttpRequest | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const chunkIdRef = useRef<string | null>(null);
+  const consumedChunkRef = useRef<string | null>(null);
+  const titleDirtyRef = useRef(Boolean(existing && !isDefaultViralTitle(existing.title, existing.publicId)));
+  const skipPreviewDebounceRef = useRef(true);
+  const thumbPersistedRef = useRef(Boolean(existing?.thumbnailUrl));
+  const previewGenRef = useRef(0);
+  const publicIdRef = useRef(existing?.publicId || nextPublicId);
   const host = useMemo(() => {
     try {
       return new URL(siteOrigin).host.replace(/^www\./, "");
@@ -114,6 +128,8 @@ export function VideoStudioForm({
     }
   }, [siteOrigin]);
 
+  const [draftId, setDraftId] = useState<string | null>(existing?.id || null);
+  const [reservedPublicId, setReservedPublicId] = useState<number | null>(existing?.publicId || null);
   const [title, setTitle] = useState(existing?.title || "");
   const [priceRupees, setPriceRupees] = useState(existing?.priceRupees ?? defaultPrice);
   const [description, setDescription] = useState(existing?.description || "");
@@ -122,7 +138,6 @@ export function VideoStudioForm({
   const [previewDurationSec, setPreviewDurationSec] = useState(
     existing?.previewDurationSec || defaultPreview,
   );
-  const [customPublicId, setCustomPublicId] = useState("");
   const [allowDownload, setAllowDownload] = useState(existing?.allowDownload ?? true);
   const [showOnHomepage, setShowOnHomepage] = useState(existing?.showOnHomepage ?? true);
   const [showRelated, setShowRelated] = useState(existing?.showRelated ?? true);
@@ -144,6 +159,7 @@ export function VideoStudioForm({
   const [previewObjectUrl, setPreviewObjectUrl] = useState<string | null>(null);
 
   const [busy, setBusy] = useState(false);
+  const [uploading, setUploading] = useState(false);
   const [upload, setUpload] = useState<{
     percent: number;
     loaded: number;
@@ -151,9 +167,8 @@ export function VideoStudioForm({
     speedBps: number;
     etaSec: number;
   } | null>(null);
-  const [uploaded, setUploaded] = useState(false);
+  const [uploaded, setUploaded] = useState(Boolean(existing?.originalUrl || existing?.hasOriginal));
   const [error, setError] = useState<string | null>(null);
-  const [pendingStatus, setPendingStatus] = useState<"DRAFT" | "PUBLISHED">("PUBLISHED");
   const [result, setResult] = useState<UploadResult | null>(null);
   const [processing, setProcessing] = useState(existing?.processingStatus || "");
   const [processingLabel, setProcessingLabel] = useState(existing?.processingLabel || "");
@@ -161,20 +176,64 @@ export function VideoStudioForm({
   const [processingError, setProcessingError] = useState(existing?.processingError || null);
   const [thumbExistingUrl, setThumbExistingUrl] = useState(existing?.thumbnailUrl || null);
   const [thumbCustom, setThumbCustom] = useState(Boolean(existing?.thumbnailCustom));
+  const [thumbGenerating, setThumbGenerating] = useState(false);
+  const [previewServerUrl, setPreviewServerUrl] = useState(existing?.previewUrl || null);
+  const [hasPreview, setHasPreview] = useState(Boolean(existing?.hasPreview || existing?.previewUrl));
+  const [hasOriginal, setHasOriginal] = useState(Boolean(existing?.hasOriginal || existing?.originalUrl));
 
+  const videoId = draftId || existing?.id || null;
+  const publicId = reservedPublicId || existing?.publicId || nextPublicId;
   const durationSec = videoMeta?.durationSec || existing?.durationSec || 0;
   const previewEnd = previewStartSec + previewDurationSec;
-  const publicId = existing?.publicId || Number(customPublicId) || nextPublicId;
-  const hasOriginal = Boolean(videoFile || existing?.originalUrl);
+  const originalReady = (uploaded && !uploading) || (!videoFile && hasOriginal);
+  const thumbnailReady = Boolean(thumbExistingUrl || thumbUrl);
+  const previewReady =
+    previewMode === "custom"
+      ? Boolean(previewFile || previewObjectUrl || previewServerUrl)
+      : Boolean(previewServerUrl || hasPreview);
+  const checksComplete =
+    originalReady &&
+    thumbnailReady &&
+    previewReady &&
+    (processing === "READY" || (previewMode === "custom" && processing !== "PROCESSING" && processing !== "PENDING"));
   const canPublish =
     Boolean(title.trim()) &&
-    hasOriginal &&
+    Boolean(videoId) &&
+    checksComplete &&
     !busy &&
-    (mode === "edit" || Boolean(videoFile)) &&
-    (processing !== "PROCESSING" || mode === "create");
+    !uploading &&
+    !(durationSec > 0 && previewEnd > durationSec);
 
   useEffect(() => {
-    const id = result?.id || existing?.id;
+    if (mode !== "create" || existing?.id) return;
+    if (!draftPromiseByMount.current) {
+      draftPromiseByMount.current = fetch("/api/admin/videos/draft", { method: "POST" })
+        .then(async (res) => {
+          const data = (await res.json()) as DraftRecord & { error?: string };
+          if (!res.ok || !data.id) throw new Error(data.error || "Could not reserve a video ID.");
+          return { id: data.id, publicId: data.publicId, title: data.title };
+        })
+        .catch((err) => {
+          draftPromiseByMount.current = null;
+          toast.error(err instanceof Error ? err.message : "Could not reserve a video ID.");
+          return null;
+        });
+    }
+    let cancelled = false;
+    draftPromiseByMount.current.then((data) => {
+      if (cancelled || !data) return;
+      setDraftId(data.id);
+      setReservedPublicId(data.publicId);
+      publicIdRef.current = data.publicId;
+      if (!titleDirtyRef.current) setTitle(data.title || defaultViralTitle(data.publicId));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [mode, existing?.id]);
+
+  useEffect(() => {
+    const id = videoId;
     if (!id) return;
     if (processing !== "PROCESSING" && processing !== "PENDING" && processing !== "UPLOADING") return;
     let stop = false;
@@ -189,6 +248,9 @@ export function VideoStudioForm({
       setProcessingError(data.video.processingError);
       if (data.video.thumbnailUrl) setThumbExistingUrl(data.video.thumbnailUrl);
       if (typeof data.video.thumbnailCustom === "boolean") setThumbCustom(data.video.thumbnailCustom);
+      if (data.video.previewUrl) setPreviewServerUrl(data.video.previewUrl);
+      if (typeof data.video.hasPreview === "boolean") setHasPreview(data.video.hasPreview);
+      if (typeof data.video.hasOriginal === "boolean") setHasOriginal(data.video.hasOriginal);
       if (
         data.video.processingStatus === "PROCESSING" ||
         data.video.processingStatus === "PENDING" ||
@@ -201,42 +263,50 @@ export function VideoStudioForm({
     return () => {
       stop = true;
     };
-  }, [result?.id, existing?.id, processing]);
+  }, [videoId, processing]);
 
-  function assignVideo(file: File | null, meta: VideoMeta | null, url: string | null) {
-    if (videoUrl) URL.revokeObjectURL(videoUrl);
-    chunkIdRef.current = null;
-    setVideoFile(file);
-    setVideoMeta(meta);
-    setVideoUrl(url);
-    setUploaded(false);
-    setError(null);
-  }
-
-  function assignThumb(file: File | null, meta: ImageMeta | null, url: string | null) {
-    if (thumbUrl) URL.revokeObjectURL(thumbUrl);
-    setThumbFile(file);
-    setThumbMeta(meta);
-    setThumbUrl(url);
-    if (file) {
-      setThumbMode("custom");
-      setThumbCustom(true);
+  useEffect(() => {
+    if (skipPreviewDebounceRef.current) {
+      skipPreviewDebounceRef.current = false;
       return;
     }
-    setThumbMode("auto");
-    setThumbCustom(false);
+    if (!videoId || !hasOriginal || previewMode !== "auto") return;
+    const handle = window.setTimeout(() => {
+      void requestPreview(videoId);
+      if (thumbMode === "auto" && videoFile) void generateLocalThumbnail(videoFile);
+    }, 900);
+    return () => window.clearTimeout(handle);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [previewStartSec, previewDurationSec, previewMode, videoId, hasOriginal]);
+
+  function markTitleDirty(value: string) {
+    const dirty = Boolean(value.trim()) && !isDefaultViralTitle(value, publicId);
+    titleDirtyRef.current = dirty;
+    setTitle(value);
   }
 
-  function assignPreview(file: File | null, meta: VideoMeta | null, url: string | null) {
-    if (previewObjectUrl) URL.revokeObjectURL(previewObjectUrl);
-    setPreviewFile(file);
-    setPreviewMeta(meta);
-    setPreviewObjectUrl(url);
+  async function ensureDraft() {
+    if (draftId) return draftId;
+    if (existing?.id) return existing.id;
+    if (!draftPromiseByMount.current) {
+      draftPromiseByMount.current = fetch("/api/admin/videos/draft", { method: "POST" }).then(async (res) => {
+        const data = (await res.json()) as DraftRecord & { error?: string };
+        if (!res.ok || !data.id) throw new Error(data.error || "Could not reserve a video ID.");
+        return { id: data.id, publicId: data.publicId, title: data.title };
+      });
+    }
+    const data = await draftPromiseByMount.current;
+    if (!data) throw new Error("Could not reserve a video ID.");
+    setDraftId(data.id);
+    setReservedPublicId(data.publicId);
+    publicIdRef.current = data.publicId;
+    if (!titleDirtyRef.current) setTitle(data.title || defaultViralTitle(data.publicId));
+    return data.id;
   }
 
   function buildFormData(status: "DRAFT" | "PUBLISHED") {
     const data = new FormData();
-    data.set("title", title.trim());
+    data.set("title", title.trim() || defaultViralTitle(publicIdRef.current || publicId));
     data.set("description", description);
     data.set("priceRupees", String(priceRupees || defaultPrice));
     data.set("previewStartSec", String(previewStartSec));
@@ -247,14 +317,206 @@ export function VideoStudioForm({
     data.set("showOnHomepage", showOnHomepage ? "true" : "false");
     data.set("showRelated", showRelated ? "true" : "false");
     data.set("featured", featured ? "true" : "false");
-    data.set("rightsConfirmed", "true");
+    data.set("rightsConfirmed", rights || status === "DRAFT" ? "true" : "false");
     data.set("generatePreview", previewMode === "auto" ? "true" : "false");
     data.set("thumbnailMode", thumbMode);
     data.set("generateThumbnail", thumbMode === "auto" && !thumbFile ? "true" : "false");
-    if (mode === "create" && customPublicId) data.set("customPublicId", customPublicId);
-    if (thumbMode === "custom" && thumbFile) data.set("thumbnail", thumbFile);
+    if (videoMeta?.durationSec) data.set("durationSec", String(Math.round(videoMeta.durationSec)));
+    if (videoMeta?.width) data.set("width", String(videoMeta.width));
+    if (videoMeta?.height) data.set("height", String(videoMeta.height));
+    if (thumbMode === "custom" && thumbFile && !thumbPersistedRef.current) data.set("thumbnail", thumbFile);
     if (previewMode === "custom" && previewFile) data.set("previewFile", previewFile);
     return data;
+  }
+
+  async function persistMedia(
+    id: string,
+    extra?: FormData,
+    options?: { status?: "DRAFT" | "PUBLISHED" },
+  ) {
+    const data = extra || buildFormData(options?.status || "DRAFT");
+    if (options?.status) data.set("status", options.status);
+    else data.delete("status");
+    const res = await fetch(`/api/admin/videos/${id}`, { method: "PATCH", body: data });
+    const json = (await res.json().catch(() => ({}))) as {
+      error?: string;
+      video?: {
+        processingStatus?: string;
+        processingLabel?: string;
+        processingProgress?: number;
+        processingError?: string | null;
+        thumbnailUrl?: string | null;
+        thumbnailCustom?: boolean;
+        previewUrl?: string | null;
+        hasPreview?: boolean;
+        hasOriginal?: boolean;
+      };
+    };
+    if (!res.ok) throw new Error(json.error || "Could not save video.");
+    if (json.video) applyVideoPayload(json.video);
+    return json.video;
+  }
+
+  function applyVideoPayload(video: {
+    processingStatus?: string;
+    processingLabel?: string;
+    processingProgress?: number;
+    processingError?: string | null;
+    thumbnailUrl?: string | null;
+    thumbnailCustom?: boolean;
+    previewUrl?: string | null;
+    hasPreview?: boolean;
+    hasOriginal?: boolean;
+  }) {
+    if (video.processingStatus) setProcessing(video.processingStatus);
+    if (video.processingLabel) setProcessingLabel(video.processingLabel);
+    if (typeof video.processingProgress === "number") setProcessingProgress(video.processingProgress);
+    if (video.processingError !== undefined) setProcessingError(video.processingError || null);
+    if (video.thumbnailUrl) setThumbExistingUrl(video.thumbnailUrl);
+    if (typeof video.thumbnailCustom === "boolean") setThumbCustom(video.thumbnailCustom);
+    if (video.previewUrl) setPreviewServerUrl(video.previewUrl);
+    if (typeof video.hasPreview === "boolean") setHasPreview(video.hasPreview);
+    if (typeof video.hasOriginal === "boolean") setHasOriginal(video.hasOriginal);
+  }
+
+  async function persistThumbnail(file: File, mode: "auto" | "custom") {
+    const id = await ensureDraft();
+    const data = buildFormData("DRAFT");
+    data.set("thumbnailMode", mode);
+    data.set("generateThumbnail", "false");
+    data.set("thumbnail", file);
+    await persistMedia(id, data);
+    thumbPersistedRef.current = true;
+  }
+
+  async function requestPreview(id: string) {
+    const token = ++previewGenRef.current;
+    const res = await fetch(`/api/admin/videos/${id}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        action: "process-preview",
+        previewStartSec,
+        previewDurationSec,
+        generateThumbnail: thumbMode === "auto",
+      }),
+    });
+    if (token !== previewGenRef.current) return;
+    if (!res.ok) return;
+    setProcessing("PROCESSING");
+    setProcessingLabel("Processing");
+  }
+
+  async function startImmediateUpload(file: File) {
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+    chunkIdRef.current = null;
+    consumedChunkRef.current = null;
+    setUploading(true);
+    setUploaded(false);
+    setHasOriginal(false);
+    setHasPreview(false);
+    setPreviewServerUrl(null);
+    setError(null);
+    setUpload({ percent: 0, loaded: 0, total: file.size, speedBps: 0, etaSec: 0 });
+    skipPreviewDebounceRef.current = true;
+    try {
+      const id = await ensureDraft();
+      const chunkId = await uploadFileInChunks(file, (state) => setUpload(state), controller.signal, null);
+      if (controller.signal.aborted) return;
+      chunkIdRef.current = chunkId;
+      const data = buildFormData("DRAFT");
+      data.set("chunkUploadId", chunkId);
+      if (thumbMode === "auto") data.delete("thumbnail");
+      await persistMedia(id, data);
+      consumedChunkRef.current = chunkId;
+      setUploaded(true);
+      setHasOriginal(true);
+      setProcessing("PROCESSING");
+      setProcessingLabel("Processing");
+      toast.success("Video uploaded. Generating preview…");
+    } catch (err) {
+      if ((err as DOMException).name === "AbortError") {
+        setError("Upload cancelled.");
+        return;
+      }
+      const message = err instanceof Error ? err.message : "Upload failed";
+      setError(message);
+      toast.error(message);
+    } finally {
+      setUploading(false);
+    }
+  }
+
+  async function generateLocalThumbnail(file: File) {
+    setThumbGenerating(true);
+    try {
+      const extracted = await extractNonBlackThumbnail(file, previewStartSec, previewDurationSec);
+      const next = new File([extracted.blob], "thumbnail.jpg", { type: "image/jpeg" });
+      if (thumbUrl) URL.revokeObjectURL(thumbUrl);
+      setThumbFile(null);
+      setThumbUrl(extracted.objectUrl);
+      thumbPersistedRef.current = false;
+      await persistThumbnail(next, "auto");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not generate thumbnail.");
+    } finally {
+      setThumbGenerating(false);
+    }
+  }
+
+  function assignVideo(file: File | null, meta: VideoMeta | null, url: string | null) {
+    if (videoUrl) URL.revokeObjectURL(videoUrl);
+    abortRef.current?.abort();
+    chunkIdRef.current = null;
+    consumedChunkRef.current = null;
+    setVideoFile(file);
+    setVideoMeta(meta);
+    setVideoUrl(url);
+    setUploaded(false);
+    setError(null);
+    setUpload(null);
+    if (!file) {
+      setUploading(false);
+      return;
+    }
+    if (thumbMode === "auto") void generateLocalThumbnail(file);
+    void startImmediateUpload(file);
+  }
+
+  function assignThumb(file: File | null, meta: ImageMeta | null, url: string | null) {
+    if (thumbUrl) URL.revokeObjectURL(thumbUrl);
+    setThumbFile(file);
+    setThumbMeta(meta);
+    setThumbUrl(url);
+    thumbPersistedRef.current = false;
+    if (file) {
+      setThumbMode("custom");
+      setThumbCustom(true);
+      void persistThumbnail(file, "custom").catch((err) => {
+        toast.error(err instanceof Error ? err.message : "Could not save thumbnail.");
+      });
+      return;
+    }
+    setThumbMode("auto");
+    setThumbCustom(false);
+    if (videoFile) void generateLocalThumbnail(videoFile);
+  }
+
+  function assignPreview(file: File | null, meta: VideoMeta | null, url: string | null) {
+    if (previewObjectUrl) URL.revokeObjectURL(previewObjectUrl);
+    setPreviewFile(file);
+    setPreviewMeta(meta);
+    setPreviewObjectUrl(url);
+    if (file && videoId) {
+      const data = buildFormData("DRAFT");
+      data.set("previewFile", file);
+      data.set("generatePreview", "false");
+      void persistMedia(videoId, data).catch((err) => {
+        toast.error(err instanceof Error ? err.message : "Could not save preview.");
+      });
+    }
   }
 
   function validate(status: "DRAFT" | "PUBLISHED", rightsOk = false) {
@@ -262,24 +524,28 @@ export function VideoStudioForm({
       toast.error("Enter a video title.");
       return false;
     }
-    if (mode === "create" && !videoFile) {
-      toast.error("Select a video file.");
+    if (!videoId) {
+      toast.error("Reserving a numeric URL ID… try again in a moment.");
       return false;
     }
-    if (mode === "edit" && !existing?.originalUrl && !videoFile) {
-      toast.error("This video is missing an original file.");
+    if (!originalReady) {
+      toast.error(uploading ? "Wait for the video upload to finish." : "Select a video file.");
       return false;
     }
     if (durationSec > 0 && previewEnd > durationSec) {
       toast.error("Preview range exceeds the original video duration.");
       return false;
     }
-    if (previewMode === "custom" && mode === "create" && !previewFile && !existing?.previewUrl) {
+    if (previewMode === "custom" && !previewFile && !previewServerUrl) {
       toast.error("Upload a custom preview or switch to auto-generate.");
       return false;
     }
     if (thumbMode === "custom" && !thumbFile && !thumbCustom && !thumbExistingUrl) {
       toast.error("Upload a custom thumbnail or switch to auto-generate.");
+      return false;
+    }
+    if (status === "PUBLISHED" && !checksComplete) {
+      toast.error("Wait until the video, preview and thumbnail are ready.");
       return false;
     }
     if (status === "PUBLISHED" && !rights && !rightsOk) {
@@ -289,119 +555,55 @@ export function VideoStudioForm({
     return true;
   }
 
-  function send(status: "DRAFT" | "PUBLISHED", rightsOk = false) {
-    setPendingStatus(status);
-    if (!validate(status, rightsOk)) {
-      return;
-    }
-    const data = buildFormData(status);
-    const url = mode === "create" ? "/api/admin/videos" : `/api/admin/videos/${existing!.id}`;
-    const method = mode === "create" ? "POST" : "PATCH";
+  async function save(status: "DRAFT" | "PUBLISHED", rightsOk = false) {
+    if (!validate(status, rightsOk)) return;
+    const id = await ensureDraft();
     setBusy(true);
     setError(null);
-    setUploaded(false);
-    setUpload({ percent: 0, loaded: 0, total: videoFile?.size || 1, speedBps: 0, etaSec: 0 });
-    abortRef.current = new AbortController();
-
-    void (async () => {
-      try {
-        if (videoFile) {
-          const chunkId = await uploadFileInChunks(
-            videoFile,
-            (state) => setUpload(state),
-            abortRef.current?.signal,
-            chunkIdRef.current,
-          );
-          chunkIdRef.current = chunkId;
-          data.set("chunkUploadId", chunkId);
-        }
-      } catch (error) {
-        if ((error as DOMException).name === "AbortError") {
-          setBusy(false);
-          setError("Upload cancelled.");
-          return;
-        }
-        setBusy(false);
-        const message = error instanceof Error ? error.message : "Upload failed";
-        setError(message);
-        toast.error(message);
+    try {
+      if (status === "PUBLISHED") {
+        const res = await fetch(`/api/admin/videos/${id}`, {
+          method: "PATCH",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            title: title.trim(),
+            description,
+            priceRupees,
+            previewStartSec,
+            previewDurationSec,
+            categoryId: categoryId || null,
+            allowDownload,
+            showOnHomepage,
+            showRelated,
+            featured,
+            status: "PUBLISHED",
+            rightsConfirmed: true,
+          }),
+        });
+        const json = (await res.json().catch(() => ({}))) as { error?: string; video?: { publicId?: number } };
+        if (!res.ok) throw new Error(json.error || "Could not publish.");
+        setResult({
+          id,
+          publicId,
+          url: `/${publicId}`,
+          title: title.trim(),
+          pricePaise: Math.round(priceRupees * 100),
+          previewDurationSec,
+        });
+        toast.success(`Published /${publicId}`);
         return;
       }
-
-    const xhr = new XMLHttpRequest();
-    xhrRef.current = xhr;
-    xhr.open(method, url);
-    let lastLoaded = 0;
-    let lastTime = Date.now();
-    xhr.upload.onprogress = (event) => {
-      if (!event.lengthComputable) return;
-      if (videoFile) return;
-      const now = Date.now();
-      const dt = Math.max((now - lastTime) / 1000, 0.2);
-      const speedBps = (event.loaded - lastLoaded) / dt;
-      lastLoaded = event.loaded;
-      lastTime = now;
-      const remaining = event.total - event.loaded;
-      setUpload({
-        percent: Math.round((event.loaded / event.total) * 100),
-        loaded: event.loaded,
-        total: event.total,
-        speedBps,
-        etaSec: speedBps > 0 ? remaining / speedBps : 0,
-      });
-    };
-    xhr.onload = () => {
-      setBusy(false);
-      xhrRef.current = null;
-      let json: { error?: string } & Partial<UploadResult> | null = null;
-      try {
-        json = JSON.parse(xhr.responseText);
-      } catch {
-        json = null;
-      }
-      if (xhr.status >= 200 && xhr.status < 300) {
-        setUploaded(true);
-        setUpload((prev) => (prev ? { ...prev, percent: 100, loaded: prev.total } : prev));
-        if (mode === "create" && json?.id && json.publicId && json.url) {
-          setResult({
-            id: json.id,
-            publicId: json.publicId,
-            url: json.url,
-            title: json.title || title,
-            pricePaise: json.pricePaise || Math.round(priceRupees * 100),
-            previewDurationSec: json.previewDurationSec || previewDurationSec,
-          });
-          setProcessing("PROCESSING");
-          setProcessingLabel("Processing");
-          toast.success(`Saved as ${json.url}`);
-          return;
-        }
-        toast.success("Saved. Numeric short link is unchanged.");
-        if (json && "video" in json) setProcessing("PROCESSING");
-        router.refresh();
-        return;
-      }
-      const message =
-        json?.error ||
-        (xhr.responseText || "").replace(/<[^>]+>/g, " ").trim().slice(0, 180) ||
-        `Upload failed (${xhr.status || "network"})`;
+      const data = buildFormData("DRAFT");
+      if (previewMode === "custom" && previewFile) data.set("previewFile", previewFile);
+      await persistMedia(id, data, { status: "DRAFT" });
+      toast.success("Draft saved. Numeric short link is unchanged.");
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "Could not save.";
       setError(message);
       toast.error(message);
-    };
-    xhr.onerror = () => {
+    } finally {
       setBusy(false);
-      xhrRef.current = null;
-      const message = "Network error. The file may be too large for this server.";
-      setError(message);
-      toast.error(message);
-    };
-    xhr.onabort = () => {
-      setBusy(false);
-      xhrRef.current = null;
-      setError("Upload cancelled.");
-    };
-    xhr.send(data);
-    })();
+    }
   }
 
   if (result) {
@@ -426,7 +628,7 @@ export function VideoStudioForm({
                 Processing: {processingLabel || processing}
                 {processing === "PROCESSING" ? ` ${processingProgress}%` : ""}
               </div>
-              <div>Publishing: {pendingStatus}</div>
+              <div>Publishing: PUBLISHED</div>
               <div>Short link: {absolute}</div>
             </dl>
             {processing === "FAILED" && processingError ? (
@@ -459,16 +661,19 @@ export function VideoStudioForm({
           >
             <Share2 /> Share Link
           </Button>
-          <Button
-            type="button"
-            onClick={() => window.open(absolute, "_blank", "noopener,noreferrer")}
-          >
+          <Button type="button" onClick={() => window.open(absolute, "_blank", "noopener,noreferrer")}>
             <ExternalLink /> Open Video
           </Button>
           <Button variant="outline" onClick={() => router.push(`/admin/videos/${result.id}`)}>
             <Pencil /> Edit Video
           </Button>
-          <Button variant="outline" onClick={() => window.location.reload()}>
+          <Button
+            variant="outline"
+            onClick={() => {
+              draftPromiseByMount.current = null;
+              window.location.reload();
+            }}
+          >
             <Plus /> Upload Another Video
           </Button>
           <Button variant="outline" onClick={() => router.push("/admin/videos")}>
@@ -479,14 +684,25 @@ export function VideoStudioForm({
     );
   }
 
-  const testSrc = previewObjectUrl || videoUrl || existing?.previewUrl || existing?.originalUrl || null;
+  const testSrc = previewObjectUrl || previewServerUrl || videoUrl || existing?.previewUrl || existing?.originalUrl || null;
+  const statusHint = uploading
+    ? `Uploading ${upload?.percent ?? 0}%`
+    : processing === "PROCESSING" || processing === "PENDING"
+      ? `${processingLabel || "Processing"} ${processingProgress ? `${processingProgress}%` : ""}`.trim()
+      : processing === "FAILED"
+        ? "Processing failed"
+        : processing === "READY"
+          ? "Ready to publish"
+          : uploaded
+            ? "Uploaded"
+            : "Waiting for video";
 
   return (
     <form
       className="space-y-4 pb-24"
       onSubmit={(e) => {
         e.preventDefault();
-        send(mode === "edit" && existing?.status !== "PUBLISHED" ? "DRAFT" : "PUBLISHED");
+        void save("PUBLISHED");
       }}
     >
       <Section title="Media Upload">
@@ -498,19 +714,23 @@ export function VideoStudioForm({
           file={videoFile}
           meta={videoMeta}
           objectUrl={videoUrl}
-          existingUrl={existing?.originalUrl}
+          existingUrl={videoFile ? null : existing?.originalUrl}
           existingName={existing?.originalName}
           existingSize={existing?.originalSize}
           existingDuration={existing?.durationSec}
           onSelect={assignVideo}
-          uploading={busy}
+          uploading={uploading}
           upload={upload}
-          uploaded={uploaded}
+          uploaded={uploaded && !uploading}
           error={error}
-          onRetry={() => send(pendingStatus)}
+          statusText={statusHint}
+          onRetry={() => {
+            if (videoFile) void startImmediateUpload(videoFile);
+          }}
           onCancel={() => {
             abortRef.current?.abort();
-            xhrRef.current?.abort();
+            setUploading(false);
+            setError("Upload cancelled.");
           }}
         />
 
@@ -522,7 +742,10 @@ export function VideoStudioForm({
                 type="button"
                 onClick={() => {
                   if (thumbFile) assignThumb(null, null, null);
-                  else setThumbMode("auto");
+                  else {
+                    setThumbMode("auto");
+                    if (videoFile && !thumbUrl && !thumbExistingUrl) void generateLocalThumbnail(videoFile);
+                  }
                 }}
                 className={`h-9 min-h-0 rounded-lg border text-xs ${thumbMode === "auto" ? "border-[#FF7A00] text-white" : "border-[#2C2C30] text-[#A1A1AA]"}`}
               >
@@ -537,14 +760,23 @@ export function VideoStudioForm({
               </button>
             </div>
             {thumbMode === "auto" ? (
-              thumbExistingUrl ? (
+              thumbUrl || thumbExistingUrl || thumbGenerating ? (
                 <div className="overflow-hidden rounded-xl border border-[#2C2C30] bg-[#0c0c0e]">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src={thumbExistingUrl} alt="" className="aspect-video w-full object-cover" />
+                  <div className="relative">
+                    {thumbUrl || thumbExistingUrl ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img src={thumbUrl || thumbExistingUrl || ""} alt="" className="aspect-video w-full object-cover" />
+                    ) : (
+                      <div className="flex aspect-video items-center justify-center bg-[#0c0c0e]" />
+                    )}
+                    {thumbGenerating ? (
+                      <div className="absolute inset-0 flex items-center justify-center bg-black/45">
+                        <Loader2 className="h-6 w-6 animate-spin text-[#FF7A00]" />
+                      </div>
+                    ) : null}
+                  </div>
                   <p className="px-3 py-2 text-xs text-[#A1A1AA]">
-                    {processing === "PROCESSING" || processing === "PENDING"
-                      ? "Updating thumbnail from the preview…"
-                      : "Auto-generated from preview"}
+                    {thumbGenerating ? "Generating thumbnail…" : "Auto-generated from preview"}
                   </p>
                 </div>
               ) : (
@@ -552,14 +784,8 @@ export function VideoStudioForm({
                   <span className="mb-2 flex h-10 w-10 items-center justify-center rounded-full bg-[#FF7A00]/12 text-[#FF7A00]">
                     <WandSparkles className="h-5 w-5" />
                   </span>
-                  <p className="text-sm font-medium text-white">
-                    {processing === "PROCESSING" || processing === "PENDING"
-                      ? "Generating thumbnail…"
-                      : "Auto-generate"}
-                  </p>
-                  <p className="mt-1 text-xs text-[#A1A1AA]">
-                    A non-black frame is taken from the preview
-                  </p>
+                  <p className="text-sm font-medium text-white">Auto-generate</p>
+                  <p className="mt-1 text-xs text-[#A1A1AA]">A non-black frame is taken from the preview</p>
                 </div>
               )
             ) : (
@@ -593,13 +819,37 @@ export function VideoStudioForm({
               </button>
             </div>
             {previewMode === "auto" ? (
-              <div className="flex min-h-[140px] flex-col items-center justify-center rounded-xl border border-dashed border-[#2C2C30] bg-[#0c0c0e] px-3 text-center">
-                <span className="mb-2 flex h-10 w-10 items-center justify-center rounded-full bg-[#FF7A00]/12 text-[#FF7A00]">
-                  <WandSparkles className="h-5 w-5" />
-                </span>
-                <p className="text-sm font-medium text-white">Auto-generate</p>
-                <p className="mt-1 text-xs text-[#A1A1AA]">From original video</p>
-              </div>
+              previewServerUrl ? (
+                <div className="overflow-hidden rounded-xl border border-[#2C2C30] bg-[#0c0c0e]">
+                  <video
+                    src={previewServerUrl}
+                    className="aspect-video w-full bg-black object-contain"
+                    controls
+                    playsInline
+                    preload="metadata"
+                    controlsList="nodownload"
+                  />
+                  <p className="px-3 py-2 text-xs text-[#A1A1AA]">Generated preview · {previewDurationSec}s</p>
+                </div>
+              ) : (
+                <div className="flex min-h-[140px] flex-col items-center justify-center rounded-xl border border-dashed border-[#2C2C30] bg-[#0c0c0e] px-3 text-center">
+                  <span className="mb-2 flex h-10 w-10 items-center justify-center rounded-full bg-[#FF7A00]/12 text-[#FF7A00]">
+                    {processing === "PROCESSING" || uploading ? (
+                      <Loader2 className="h-5 w-5 animate-spin" />
+                    ) : (
+                      <WandSparkles className="h-5 w-5" />
+                    )}
+                  </span>
+                  <p className="text-sm font-medium text-white">
+                    {uploading
+                      ? "Waiting for upload…"
+                      : processing === "PROCESSING" || processing === "PENDING"
+                        ? "Generating preview…"
+                        : "Auto-generate"}
+                  </p>
+                  <p className="mt-1 text-xs text-[#A1A1AA]">From original video</p>
+                </div>
+              )
             ) : (
               <VideoDropzone
                 variant="compact"
@@ -626,8 +876,8 @@ export function VideoStudioForm({
             <Input
               id="title"
               value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              placeholder="Enter video title"
+              onChange={(e) => markTitleDirty(e.target.value)}
+              placeholder={defaultViralTitle(publicId)}
               maxLength={160}
               required
             />
@@ -722,19 +972,7 @@ export function VideoStudioForm({
       </Section>
 
       <Section title="Publishing Settings">
-        {mode === "create" ? (
-          <div className="space-y-2">
-            <Label>Custom numeric short-link ID</Label>
-            <Input
-              type="number"
-              min={1000}
-              placeholder={`Auto from ${nextPublicId}`}
-              value={customPublicId}
-              onChange={(e) => setCustomPublicId(e.target.value)}
-            />
-          </div>
-        ) : null}
-        <div className="mt-3 flex items-center justify-between rounded-lg bg-[#0c0c0e] px-3 py-2.5">
+        <div className="mt-0 flex items-center justify-between rounded-lg bg-[#0c0c0e] px-3 py-2.5">
           <div>
             <p className="text-[11px] text-[#A1A1AA]">Generated short link</p>
             <p className="text-sm font-medium text-[#FF7A00]">
@@ -753,24 +991,25 @@ export function VideoStudioForm({
             <Copy className="h-4 w-4" />
           </button>
         </div>
-        {mode === "edit" ? (
-          <p className="mt-2 text-xs text-[#A1A1AA]">The numeric public URL stays {existing?.publicId}.</p>
-        ) : null}
+        <p className="mt-2 text-xs text-[#A1A1AA]">
+          {mode === "edit"
+            ? `The numeric public URL stays ${existing?.publicId}.`
+            : "This numeric ID is reserved for this draft and will not change on publish."}
+        </p>
         <div className="mt-4 space-y-3">
           <ToggleRow label="Allow downloading" checked={allowDownload} onChange={setAllowDownload} />
           <ToggleRow label="Show on homepage" checked={showOnHomepage} onChange={setShowOnHomepage} />
           <ToggleRow label="Show related videos" checked={showRelated} onChange={setShowRelated} />
           <ToggleRow label="Featured" checked={featured} onChange={setFeatured} />
         </div>
-        {mode === "edit" && processingError ? (
-          <p className="mt-3 text-sm text-red-400">{processingError}</p>
-        ) : null}
-        {mode === "edit" && processing === "FAILED" ? (
+        <p className="mt-3 text-xs text-[#A1A1AA]">Status: {statusHint}</p>
+        {processingError ? <p className="mt-2 text-sm text-red-400">{processingError}</p> : null}
+        {processing === "FAILED" && videoId ? (
           <Button
             type="button"
             className="mt-3"
             onClick={async () => {
-              const res = await fetch(`/api/admin/videos/${existing!.id}`, {
+              const res = await fetch(`/api/admin/videos/${videoId}`, {
                 method: "PATCH",
                 headers: { "content-type": "application/json" },
                 body: JSON.stringify({ action: "retry-processing" }),
@@ -794,77 +1033,75 @@ export function VideoStudioForm({
             type="button"
             variant="secondary"
             className="min-h-12 flex-1"
-            disabled={busy || (mode === "create" && !videoFile)}
-            onClick={() => send("DRAFT")}
+            disabled={busy || uploading || !videoId}
+            onClick={() => void save("DRAFT")}
           >
             Save Draft
           </Button>
-          <Button
-            type="submit"
-            className="min-h-12 flex-1"
-            disabled={!canPublish || Boolean(durationSec && previewEnd > durationSec)}
-          >
-            {busy ? "Uploading…" : mode === "edit" ? "Save Changes" : "Publish Video"}
+          <Button type="submit" className="min-h-12 flex-1" disabled={!canPublish}>
+            {busy ? "Publishing…" : mode === "edit" && existing?.status === "PUBLISHED" ? "Save Changes" : "Publish Video"}
           </Button>
         </div>
       </div>
 
       <ModalPortal open={confirmOpen} onClose={() => setConfirmOpen(false)} className="max-w-md">
-          <div className="w-full rounded-2xl bg-[#1C1C20] p-5">
-            <div className="flex items-start justify-between gap-3">
-              <h3 className="text-lg font-semibold">Confirm publishing</h3>
-              <button type="button" onClick={() => setConfirmOpen(false)} className="inline-flex h-8 w-8 min-h-0 items-center justify-center text-[#A1A1AA]">
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <p className="mt-2 text-sm text-[#A1A1AA]">
-              Confirm you have the legal right to distribute this video. This record is stored with the publish action.
-            </p>
-            <label className="mt-4 flex items-start gap-2 text-sm">
-              <input
-                type="checkbox"
-                checked={rights}
-                onChange={(e) => setRights(e.target.checked)}
-                className="mt-1 accent-[#FF7A00]"
-              />
-              I confirm distribution rights for this video.
-            </label>
-            <div className="mt-4 flex justify-end gap-2">
-              <Button type="button" variant="outline" onClick={() => setConfirmOpen(false)}>
-                Cancel
-              </Button>
-              <Button
-                type="button"
-                disabled={!rights}
-                onClick={() => {
-                  setConfirmOpen(false);
-                  setRights(true);
-                  send("PUBLISHED", true);
-                }}
-              >
-                Publish Video
-              </Button>
-            </div>
+        <div className="w-full rounded-2xl bg-[#1C1C20] p-5">
+          <div className="flex items-start justify-between gap-3">
+            <h3 className="text-lg font-semibold">Confirm publishing</h3>
+            <button type="button" onClick={() => setConfirmOpen(false)} className="inline-flex h-8 w-8 min-h-0 items-center justify-center text-[#A1A1AA]">
+              <X className="h-4 w-4" />
+            </button>
           </div>
+          <p className="mt-2 text-sm text-[#A1A1AA]">
+            Confirm you have the legal right to distribute this video. This record is stored with the publish action.
+          </p>
+          <label className="mt-4 flex items-start gap-2 text-sm">
+            <input
+              type="checkbox"
+              checked={rights}
+              onChange={(e) => setRights(e.target.checked)}
+              className="mt-1 accent-[#FF7A00]"
+            />
+            I confirm distribution rights for this video.
+          </label>
+          <div className="mt-4 flex justify-end gap-2">
+            <Button type="button" variant="outline" onClick={() => setConfirmOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              disabled={!rights}
+              onClick={() => {
+                setConfirmOpen(false);
+                setRights(true);
+                void save("PUBLISHED", true);
+              }}
+            >
+              Publish Video
+            </Button>
+          </div>
+        </div>
       </ModalPortal>
 
       <ModalPortal open={Boolean(testOpen && testSrc)} onClose={() => setTestOpen(false)} className="max-w-2xl">
-          <div className="w-full overflow-hidden rounded-2xl bg-[#1C1C20]">
-            <div className="flex items-center justify-between px-4 py-3">
-              <p className="text-sm font-medium">Test Preview · {formatDuration(previewStartSec)}–{formatDuration(previewEnd)}</p>
-              <button type="button" onClick={() => setTestOpen(false)} className="inline-flex h-8 w-8 min-h-0 items-center justify-center text-[#A1A1AA]">
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            {testSrc ? (
-              <TestPreviewPlayer
-                src={testSrc}
-                startSec={previewStartSec}
-                durationSec={previewDurationSec}
-                useNativeRange={previewMode === "custom" && Boolean(previewFile || existing?.previewUrl)}
-              />
-            ) : null}
+        <div className="w-full overflow-hidden rounded-2xl bg-[#1C1C20]">
+          <div className="flex items-center justify-between px-4 py-3">
+            <p className="text-sm font-medium">
+              Test Preview · {formatDuration(previewStartSec)}–{formatDuration(previewEnd)}
+            </p>
+            <button type="button" onClick={() => setTestOpen(false)} className="inline-flex h-8 w-8 min-h-0 items-center justify-center text-[#A1A1AA]">
+              <X className="h-4 w-4" />
+            </button>
           </div>
+          {testSrc ? (
+            <TestPreviewPlayer
+              src={testSrc}
+              startSec={previewStartSec}
+              durationSec={previewDurationSec}
+              useNativeRange={Boolean(previewServerUrl || (previewMode === "custom" && (previewFile || existing?.previewUrl)))}
+            />
+          ) : null}
+        </div>
       </ModalPortal>
     </form>
   );
