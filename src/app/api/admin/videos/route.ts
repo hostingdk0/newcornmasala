@@ -178,17 +178,15 @@ export async function POST(request: NextRequest) {
     metadata: { publicId },
   });
 
+  const thumbnailMode = String(form.get("thumbnailMode") || "");
   startBackgroundProcessing(video.id, {
     sourcePath,
     previewSourcePath,
     thumbnailSourcePath,
     generatePreviewFromOriginal: parsed.data.generatePreview || !previewSourcePath,
-    generateThumbnailFromOriginal:
-      String(form.get("thumbnailMode") || "") !== "custom" &&
-      parsed.data.generateThumbnail &&
-      !thumbnailSourcePath,
-    generateThumbnailOptions: false,
-    thumbnailSourceIsCustom: String(form.get("thumbnailMode") || "") === "custom",
+    generateThumbnailFromOriginal: thumbnailMode !== "custom" && parsed.data.generateThumbnail && !thumbnailSourcePath,
+    generateThumbnailOptions: thumbnailMode !== "custom" && !thumbnailSourcePath,
+    thumbnailSourceIsCustom: thumbnailMode === "custom",
     publishWhenReady: parsed.data.status === "PUBLISHED",
   });
 

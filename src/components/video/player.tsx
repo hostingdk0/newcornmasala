@@ -68,6 +68,7 @@ export function VideoPlayer({
   const [current, setCurrent] = useState(0);
   const [mediaDuration, setMediaDuration] = useState(0);
   const [muted, setMuted] = useState(false);
+  const [volume, setVolume] = useState(1);
   const [paused, setPaused] = useState(true);
   const [portrait, setPortrait] = useState(height > width && width > 0);
   const [aspect, setAspect] = useState(width && height ? `${width} / ${height}` : "16 / 9");
@@ -132,6 +133,7 @@ export function VideoPlayer({
       : lockedBeforePct / 2;
   const showLock = !unlocked && fullDuration > previewEnd + 0.05;
   const showPlayOverlay = paused && !showPurchase && mode !== "unavailable";
+  const showPoster = Boolean(posterUrl) && paused && mode !== "playing" && mode !== "unlocked";
 
   function openUnlock() {
     lockedOut.current = true;
@@ -151,6 +153,8 @@ export function VideoPlayer({
     video.currentTime = clamp(mediaTime, 0, previewLen || video.duration || 0);
     setCurrent(video.currentTime);
     if (play) {
+      if (!muted) video.muted = false;
+      video.volume = volume;
       setMode("playing");
       video.play().catch(() => setMode("paused"));
     }
@@ -220,6 +224,8 @@ export function VideoPlayer({
       return;
     }
     if (video.paused) {
+      if (!muted) video.muted = false;
+      video.volume = volume;
       if (!unlocked && lockedOut.current) {
         resumePreview(video.currentTime, true);
         return;
@@ -239,8 +245,30 @@ export function VideoPlayer({
   function toggleMute() {
     const video = videoRef.current;
     if (!video) return;
-    video.muted = !video.muted;
-    setMuted(video.muted);
+    const next = !video.muted;
+    video.muted = next;
+    setMuted(next);
+    if (!next && video.volume === 0) {
+      video.volume = volume || 1;
+      setVolume(video.volume);
+    }
+  }
+
+  function changeVolume(next: number) {
+    const video = videoRef.current;
+    const value = clamp(next, 0, 1);
+    setVolume(value);
+    if (!video) return;
+    video.volume = value;
+    if (value === 0) {
+      video.muted = true;
+      setMuted(true);
+      return;
+    }
+    if (video.muted) {
+      video.muted = false;
+      setMuted(false);
+    }
   }
 
   function toggleFullscreen() {
@@ -309,6 +337,8 @@ export function VideoPlayer({
             }
           }}
           onPlay={() => {
+            const video = videoRef.current;
+            if (video && !muted) video.muted = false;
             setPaused(false);
             setMode(unlocked ? "unlocked" : "playing");
             if (!unlocked && !tracked.current) {
@@ -346,12 +376,12 @@ export function VideoPlayer({
             if (!unlocked) setMode("unavailable");
           }}
         />
-        {posterUrl && paused && mode !== "playing" && mode !== "unlocked" ? (
+        {showPoster ? (
           // eslint-disable-next-line @next/next/no-img-element
           <img
-            src={posterUrl}
+            src={posterUrl || ""}
             alt=""
-            className="pointer-events-none absolute inset-0 h-full w-full object-contain"
+            className="pointer-events-none absolute inset-0 z-[1] h-full w-full bg-[#1C1C20] object-contain"
           />
         ) : null}
 
@@ -379,8 +409,11 @@ export function VideoPlayer({
           <button
             type="button"
             aria-label="Play"
-            onClick={togglePlay}
-            className="absolute inset-0 flex items-center justify-center bg-transparent"
+            onClick={(event) => {
+              event.stopPropagation();
+              togglePlay();
+            }}
+            className="absolute inset-0 z-[2] flex items-center justify-center bg-transparent"
           >
             <span className="flex h-14 w-14 min-h-0 items-center justify-center rounded-full bg-[#FF7A00] shadow-lg">
               <Play className="ml-0.5 h-6 w-6 fill-white text-white" />
@@ -431,14 +464,26 @@ export function VideoPlayer({
           {formatDuration(timelineCurrent)} / {formatDuration(fullDuration)}
         </span>
         <div className="flex items-center gap-2">
-          <button
-            type="button"
-            aria-label={muted ? "Unmute" : "Mute"}
-            onClick={toggleMute}
-            className="inline-flex h-8 w-8 min-h-0 items-center justify-center"
-          >
-            {muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              aria-label={muted ? "Unmute" : "Mute"}
+              onClick={toggleMute}
+              className="inline-flex h-8 w-8 min-h-0 items-center justify-center"
+            >
+              {muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
+            </button>
+            <input
+              type="range"
+              min={0}
+              max={1}
+              step={0.05}
+              value={muted ? 0 : volume}
+              aria-label="Volume"
+              onChange={(event) => changeVolume(Number(event.target.value))}
+              className="h-1 w-16 cursor-pointer accent-[#FF7A00] md:w-20"
+            />
+          </div>
           <button
             type="button"
             aria-label="Fullscreen"

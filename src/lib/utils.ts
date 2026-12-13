@@ -5,6 +5,16 @@ export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
 }
 
+export function formatPreviewTimestamp(totalSeconds: number): string {
+  const value = Math.max(0, Number(totalSeconds) || 0);
+  const m = Math.floor(value / 60);
+  const s = value - m * 60;
+  const tenths = Math.round(s * 10);
+  const whole = Math.floor(tenths / 10);
+  const frac = tenths % 10;
+  return `${m}:${whole.toString().padStart(2, "0")}.${frac}`;
+}
+
 export function formatDuration(totalSeconds: number): string {
   const seconds = Math.max(0, Math.floor(totalSeconds || 0));
   const h = Math.floor(seconds / 3600);

@@ -74,16 +74,24 @@ async function serve(
   const exp = Number(request.nextUrl.searchParams.get("exp") || 0);
   const sig = request.nextUrl.searchParams.get("sig") || "";
   const downloadName = request.nextUrl.searchParams.get("dl") || undefined;
-  if (
-    !verifyMediaToken({
+  const signedOk =
+    Boolean(sig) &&
+    verifyMediaToken({
       key: decodedKey,
       bucket,
       exp,
       sig,
       downloadName,
-    })
-  ) {
-    return new Response("Unauthorized", { status: 401, headers: corsHeaders() });
+    });
+  if (bucket === "private" && !signedOk) {
+    const headers = corsHeaders();
+    headers.set("Cache-Control", "private, no-store");
+    return new Response("Unauthorized", { status: 401, headers });
+  }
+  if (bucket === "public" && downloadName && !signedOk) {
+    const headers = corsHeaders();
+    headers.set("Cache-Control", "private, no-store");
+    return new Response("Unauthorized", { status: 401, headers });
   }
 
   const rangeHeader = parseRangeHeader(request.headers.get("range"));
@@ -105,7 +113,7 @@ async function serve(
       "Cache-Control",
       bucket === "private"
         ? "private, no-store, no-transform"
-        : "public, max-age=3600, no-transform",
+        : "public, max-age=86400, stale-while-revalidate=86400, no-transform",
     );
     if (downloadName) {
       headers.set("Content-Disposition", `attachment; filename="${downloadName}"`);

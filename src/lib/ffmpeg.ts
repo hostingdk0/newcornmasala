@@ -103,20 +103,19 @@ export async function probeVideo(inputPath: string): Promise<{
   durationSec: number;
   width: number;
   height: number;
+  hasAudio: boolean;
 }> {
   const { stdout } = await run(ffprobeBin(), [
     "-v",
     "error",
-    "-select_streams",
-    "v:0",
     "-show_entries",
-    "stream=width,height:format=duration",
+    "stream=codec_type,codec_name,width,height:format=duration",
     "-of",
     "json",
     inputPath,
   ]);
   let parsed: {
-    streams?: { width?: number; height?: number }[];
+    streams?: { codec_type?: string; codec_name?: string; width?: number; height?: number }[];
     format?: { duration?: string };
   } = {};
   try {
@@ -125,158 +124,171 @@ export async function probeVideo(inputPath: string): Promise<{
     parsed = {};
   }
   const duration = Number.parseFloat(parsed.format?.duration || "0");
-  const stream = parsed.streams?.[0];
+  const streams = parsed.streams || [];
+  const videoStream = streams.find((stream) => stream.codec_type === "video") || streams[0];
   return {
-    durationSec: Number.isFinite(duration) ? Math.round(duration) : 0,
-    width: Number(stream?.width) || 0,
-    height: Number(stream?.height) || 0,
+    durationSec: Number.isFinite(duration) ? duration : 0,
+    width: Number(videoStream?.width) || 0,
+    height: Number(videoStream?.height) || 0,
+    hasAudio: streams.some((stream) => stream.codec_type === "audio"),
   };
+}
+
+function previewArgs(input: {
+  sourcePath: string;
+  out: string;
+  start: string;
+  length: string;
+  hasAudio: boolean;
+  seek: "input" | "output";
+  scale?: string;
+  preset: string;
+  crf?: string;
+  audioBitrate?: string;
+  copyAudio?: boolean;
+}): string[] {
+  const args = ["-y"];
+  if (input.seek === "input") {
+    args.push("-ss", input.start, "-i", input.sourcePath, "-t", input.length);
+  } else {
+    args.push("-i", input.sourcePath, "-ss", input.start, "-t", input.length);
+  }
+  args.push("-map", "0:v:0", "-sn");
+  if (input.hasAudio) {
+    args.push("-map", "0:a:0");
+    if (input.copyAudio) {
+      args.push("-c:a", "aac", "-ac", "2", "-ar", "44100", "-b:a", input.audioBitrate || "128k");
+    } else {
+      args.push(
+        "-c:a",
+        "aac",
+        "-ac",
+        "2",
+        "-ar",
+        "44100",
+        "-b:a",
+        input.audioBitrate || "128k",
+        "-af",
+        "aresample=async=1",
+      );
+    }
+  }
+  if (input.scale) args.push("-vf", input.scale);
+  args.push(
+    "-c:v",
+    "libx264",
+    "-profile:v",
+    "baseline",
+    "-level",
+    "3.1",
+    "-preset",
+    input.preset,
+    "-pix_fmt",
+    "yuv420p",
+  );
+  if (input.crf) args.push("-crf", input.crf);
+  args.push("-movflags", "+faststart", "-avoid_negative_ts", "make_zero", input.out);
+  return args;
+}
+
+async function runPreviewAttempts(bin: string, out: string, attempts: string[][], requireAudio: boolean) {
+  let lastError: Error | null = null;
+  for (const args of attempts) {
+    await fs.promises.rm(out, { force: true }).catch(() => {});
+    try {
+      await run(bin, args);
+      const stat = await fs.promises.stat(out).catch(() => null);
+      if (!stat || stat.size < 32) {
+        lastError = new Error("FFmpeg produced an empty preview.");
+        continue;
+      }
+      const probed = await probeVideo(out).catch(() => ({
+        durationSec: 0,
+        width: 0,
+        height: 0,
+        hasAudio: false,
+      }));
+      if (requireAudio && !probed.hasAudio) {
+        lastError = new Error("Preview was encoded without the original audio.");
+        continue;
+      }
+      if (!probed.durationSec) {
+        lastError = new Error("Preview file was created but duration could not be read.");
+        continue;
+      }
+      return probed;
+    } catch (error) {
+      lastError = error instanceof Error ? error : new Error("FFmpeg failed.");
+    }
+  }
+  throw lastError || new Error("FFmpeg failed.");
 }
 
 export async function generatePreview(input: {
   sourcePath: string;
   startSec: number;
   durationSec: number;
-}): Promise<{ path: string; durationSec: number }> {
+}): Promise<{ path: string; durationSec: number; hasAudio: boolean }> {
   const out = path.join(os.tmpdir(), `mc-preview-${crypto.randomUUID()}.mp4`);
   const start = String(Math.max(0, input.startSec));
   const length = String(Math.max(1, input.durationSec));
   const bin = ffmpegBin();
-  // Commas in filter expressions must be escaped. Quotes are literal when spawned without a shell.
+  const source = await probeVideo(input.sourcePath).catch(() => ({
+    durationSec: 0,
+    width: 0,
+    height: 0,
+    hasAudio: false,
+  }));
+  const hasAudio = source.hasAudio;
   const scale = "scale=w=min(1280\\,iw):h=-2,scale=trunc(iw/2)*2:trunc(ih/2)*2";
-  await runFirst(bin, [
-    [
-      "-y",
-      "-ss",
+  const even = "scale=trunc(iw/2)*2:trunc(ih/2)*2";
+  const attempts = [
+    previewArgs({
+      sourcePath: input.sourcePath,
+      out,
       start,
-      "-i",
-      input.sourcePath,
-      "-t",
       length,
-      "-vf",
+      hasAudio,
+      seek: "output",
       scale,
-      "-c:v",
-      "libx264",
-      "-profile:v",
-      "baseline",
-      "-level",
-      "3.1",
-      "-preset",
-      "veryfast",
-      "-pix_fmt",
-      "yuv420p",
-      "-crf",
-      "23",
-      "-c:a",
-      "aac",
-      "-ac",
-      "2",
-      "-ar",
-      "44100",
-      "-b:a",
-      "128k",
-      "-movflags",
-      "+faststart",
+      preset: "veryfast",
+      crf: "23",
+    }),
+    previewArgs({
+      sourcePath: input.sourcePath,
       out,
-    ],
-    [
-      "-y",
-      "-ss",
       start,
-      "-i",
-      input.sourcePath,
-      "-t",
       length,
-      "-vf",
-      "scale=trunc(iw/2)*2:trunc(ih/2)*2",
-      "-c:v",
-      "libx264",
-      "-profile:v",
-      "baseline",
-      "-level",
-      "3.1",
-      "-preset",
-      "veryfast",
-      "-pix_fmt",
-      "yuv420p",
-      "-an",
-      "-movflags",
-      "+faststart",
+      hasAudio,
+      seek: "input",
+      scale: even,
+      preset: "veryfast",
+      crf: "23",
+    }),
+    previewArgs({
+      sourcePath: input.sourcePath,
       out,
-    ],
-    [
-      "-y",
-      "-ss",
       start,
-      "-i",
-      input.sourcePath,
-      "-t",
       length,
-      "-c:v",
-      "libx264",
-      "-profile:v",
-      "baseline",
-      "-level",
-      "3.1",
-      "-preset",
-      "ultrafast",
-      "-pix_fmt",
-      "yuv420p",
-      "-an",
-      "-movflags",
-      "+faststart",
+      hasAudio,
+      seek: "output",
+      scale: even,
+      preset: "ultrafast",
+      crf: "26",
+      audioBitrate: "96k",
+    }),
+    previewArgs({
+      sourcePath: input.sourcePath,
       out,
-    ],
-    [
-      "-y",
-      "-ss",
       start,
-      "-i",
-      input.sourcePath,
-      "-t",
       length,
-      "-c:v",
-      "libx264",
-      "-profile:v",
-      "baseline",
-      "-level",
-      "3.1",
-      "-pix_fmt",
-      "yuv420p",
-      "-an",
-      "-movflags",
-      "+faststart",
-      out,
-    ],
-    [
-      "-y",
-      "-i",
-      input.sourcePath,
-      "-ss",
-      start,
-      "-t",
-      length,
-      "-vf",
-      "scale=trunc(iw/2)*2:trunc(ih/2)*2",
-      "-c:v",
-      "libx264",
-      "-profile:v",
-      "baseline",
-      "-level",
-      "3.1",
-      "-preset",
-      "ultrafast",
-      "-pix_fmt",
-      "yuv420p",
-      "-an",
-      "-movflags",
-      "+faststart",
-      out,
-    ],
-  ]);
-  const durationSec = await probeDuration(out);
-  if (!durationSec) throw new Error("Preview file was created but duration could not be read.");
-  return { path: out, durationSec };
+      hasAudio,
+      seek: "output",
+      preset: "ultrafast",
+    }),
+  ];
+  const probed = await runPreviewAttempts(bin, out, attempts, hasAudio);
+  return { path: out, durationSec: Math.max(1, Math.round(probed.durationSec)), hasAudio: probed.hasAudio };
 }
 
 function clampSeek(atSec: number, durationSec: number) {
@@ -380,24 +392,40 @@ async function frameLooksBlank(file: string) {
   return !stat || stat.size < 4000;
 }
 
+function isNearTimestamp(value: number, used: number[], gap = 0.18) {
+  return used.some((item) => Math.abs(item - value) < gap);
+}
+
 export async function generateThumbnailOptions(input: {
   sourcePath: string;
   startSec: number;
   durationSec: number;
   count?: number;
+  excludeAtSec?: number[];
 }): Promise<{ path: string; atSec: number }[]> {
-  const count = input.count ?? 6;
-  const span = Math.max(input.durationSec, 1);
+  const count = Math.max(1, input.count ?? 6);
+  const span = Math.max(input.durationSec, 0.4);
   const start = Math.max(0, input.startSec);
+  const used = [...(input.excludeAtSec || [])];
   const results: { path: string; atSec: number }[] = [];
-  for (let i = 0; i < count; i += 1) {
-    const ratio = (i + 0.5) / count;
-    let atSec = start + span * ratio;
+  const durationSec = await probeDuration(input.sourcePath).catch(() => start + span);
+  const pool = input.excludeAtSec?.length ? Math.max(count * 6, 18) : count;
+  const candidates: number[] = [];
+  for (let i = 0; i < pool; i += 1) {
+    const ratio = (i + 0.5) / pool;
+    candidates.push(clampSeek(start + span * ratio, durationSec));
+  }
+
+  for (const candidate of candidates) {
+    if (results.length >= count) break;
+    if (isNearTimestamp(candidate, used)) continue;
+    let atSec = candidate;
     let pathOut = "";
-    for (const nudge of [0, 0.35, 0.7]) {
-      const attempt = Math.max(0, atSec + nudge);
+    for (const nudge of [0, 0.25, 0.55, 0.9]) {
+      const attempt = clampSeek(candidate + nudge, durationSec);
+      if (nudge && isNearTimestamp(attempt, used)) continue;
       try {
-        pathOut = await generateThumbnail({ sourcePath: input.sourcePath, atSec: attempt });
+        pathOut = await generateThumbnail({ sourcePath: input.sourcePath, atSec: attempt, durationSec });
         const blank = await frameLooksBlank(pathOut);
         if (!blank) {
           atSec = attempt;
@@ -406,24 +434,22 @@ export async function generateThumbnailOptions(input: {
         await removeTemp(pathOut);
         pathOut = "";
       } catch {
+        if (pathOut) await removeTemp(pathOut);
         pathOut = "";
       }
     }
-    if (!pathOut) {
-      try {
-        pathOut = await generateThumbnail({ sourcePath: input.sourcePath, atSec });
-      } catch {
-        continue;
-      }
-    }
+    if (!pathOut) continue;
+    used.push(atSec);
     results.push({ path: pathOut, atSec: Math.round(atSec * 10) / 10 });
   }
-  if (results.length === 0) {
+  if (results.length === 0 && !input.excludeAtSec?.length) {
+    const atSec = clampSeek(start + Math.min(1, span / 2), durationSec);
     const fallback = await generateThumbnail({
       sourcePath: input.sourcePath,
-      atSec: start + Math.min(1, span / 2),
+      atSec,
+      durationSec,
     });
-    results.push({ path: fallback, atSec: start + Math.min(1, span / 2) });
+    results.push({ path: fallback, atSec: Math.round(atSec * 10) / 10 });
   }
   return results;
 }

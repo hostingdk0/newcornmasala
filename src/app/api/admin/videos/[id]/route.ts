@@ -9,7 +9,13 @@ import { requireAdminApi, requireDatabase } from "@/lib/admin-api";
 import { writeAudit } from "@/lib/audit";
 import { releaseVideoFromPublicId } from "@/lib/short-id";
 import { rupeesToPaise } from "@/lib/utils";
-import { startBackgroundProcessing } from "@/lib/video-process";
+import {
+  generateMoreThumbnailOptions,
+  restoreAutomaticThumbnail,
+  selectThumbnailOption,
+  startBackgroundProcessing,
+  storeCustomThumbnail,
+} from "@/lib/video-process";
 import { processingLabel } from "@/lib/processing-label";
 import { storage } from "@/lib/storage";
 import { assetUrl, isCustomThumbnailKey, selectedThumbnailOptionId, thumbnailOptions } from "@/lib/video-view";
@@ -140,7 +146,11 @@ export async function PATCH(
     const form = await request.formData();
     const action = String(form.get("action") || "update");
     if (action === "retry-processing") {
-      startBackgroundProcessing(id, { generatePreviewFromOriginal: true, generateThumbnailFromOriginal: true, generateThumbnailOptions: false });
+      startBackgroundProcessing(id, {
+        generatePreviewFromOriginal: true,
+        generateThumbnailFromOriginal: true,
+        generateThumbnailOptions: true,
+      });
       return NextResponse.json({ ok: true, processingStatus: "PROCESSING" });
     }
     if (action === "replace-video" || action === "replace-thumbnail") {
@@ -169,26 +179,17 @@ export async function PATCH(
         startBackgroundProcessing(id, { sourcePath: tmp, generatePreviewFromOriginal: true });
         return NextResponse.json({ ok: true });
       }
-      const key = `videos/${video.publicId}/thumbnail-custom-${Date.now()}.jpg`;
-      const body = Buffer.from(await file.arrayBuffer());
-      await storage().putObject({ key, bucket: "public", body, mimeType: file.type || "image/jpeg" });
-      const stored = await storage().getObjectBuffer({ key, bucket: "public" });
-      if (stored.sizeBytes < 32) {
-        return NextResponse.json({ error: "Thumbnail was not stored." }, { status: 500 });
+      const tmp = await writeTemp(file, path.extname(file.name) || ".jpg");
+      try {
+        await storeCustomThumbnail({ videoId: id, sourcePath: tmp, mimeType: file.type });
+      } catch (error) {
+        return NextResponse.json(
+          { error: error instanceof Error ? error.message : "Thumbnail was not stored." },
+          { status: 400 },
+        );
       }
-      await prisma.videoAsset.deleteMany({ where: { videoId: id, kind: "THUMBNAIL" } });
-      await prisma.videoAsset.create({
-        data: {
-          videoId: id,
-          kind: "THUMBNAIL",
-          storageKey: key,
-          bucket: "public",
-          mimeType: file.type || "image/jpeg",
-          sizeBytes: stored.sizeBytes,
-        },
-      });
-      bumpHomepage(video.publicId);
-      return NextResponse.json({ ok: true });
+      const fresh = await prisma.video.findUnique({ where: { id }, include: { assets: true } });
+      return NextResponse.json({ ok: true, video: serializeVideo(fresh || video) });
     }
 
     const data: Record<string, unknown> = {};
@@ -275,10 +276,10 @@ export async function PATCH(
     }
 
     if (thumbFile && thumbFile.size > 0) {
-      if (thumbFile.type && !ALLOWED_IMAGE_TYPES.has(thumbFile.type)) {
+      if (thumbFile.type && !ALLOWED_IMAGE_TYPES.has(thumbFile.type) && thumbFile.type !== "") {
         return NextResponse.json({ error: "Invalid thumbnail image." }, { status: 400 });
       }
-      thumbnailSourcePath = await writeTemp(thumbFile, ".jpg");
+      thumbnailSourcePath = await writeTemp(thumbFile, path.extname(thumbFile.name) || ".jpg");
     }
 
     const previewChanged =
@@ -299,34 +300,26 @@ export async function PATCH(
     const regenerateAutoThumb =
       wantAutoThumb && (previewChanged || !hasThumb || (hadCustom && !thumbnailSourcePath));
     const hasOriginal = replaceOriginal || video.assets.some((asset) => asset.kind === "ORIGINAL");
-    if (thumbnailSourcePath && !hasOriginal) {
-      const bodyBuf = await fs.readFile(thumbnailSourcePath);
-      const ext = path.extname(thumbnailSourcePath) || ".jpg";
-      const key = `videos/${video.publicId}/thumbnail${thumbnailMode === "custom" ? "-custom" : ""}-${Date.now()}${ext}`;
-      await storage().putObject({
-        key,
-        bucket: "public",
-        body: bodyBuf,
-        mimeType: thumbFile?.type || "image/jpeg",
-      });
-      await prisma.videoAsset.deleteMany({ where: { videoId: id, kind: "THUMBNAIL" } });
-      await prisma.videoAsset.create({
-        data: {
+    if (thumbnailSourcePath && (!hasOriginal || thumbnailMode === "custom")) {
+      try {
+        await storeCustomThumbnail({
           videoId: id,
-          kind: "THUMBNAIL",
-          storageKey: key,
-          bucket: "public",
-          mimeType: thumbFile?.type || "image/jpeg",
-          sizeBytes: bodyBuf.length,
-        },
-      });
+          sourcePath: thumbnailSourcePath,
+          mimeType: thumbFile?.type,
+        });
+        thumbnailSourcePath = undefined;
+      } catch (error) {
+        return NextResponse.json(
+          { error: error instanceof Error ? error.message : "Could not save thumbnail." },
+          { status: 400 },
+        );
+      }
     }
     const shouldProcess =
       hasOriginal &&
       (replaceOriginal ||
         Boolean(previewSourcePath) ||
         previewChanged ||
-        Boolean(thumbnailSourcePath) ||
         regenerateAutoThumb);
     if (shouldProcess) {
       startBackgroundProcessing(id, {
@@ -335,7 +328,7 @@ export async function PATCH(
         thumbnailSourcePath,
         generatePreviewFromOriginal: Boolean(previewSourcePath) ? false : replaceOriginal || previewChanged,
         generateThumbnailFromOriginal: Boolean(thumbnailSourcePath) ? false : regenerateAutoThumb,
-        generateThumbnailOptions: false,
+        generateThumbnailOptions: regenerateAutoThumb || replaceOriginal || previewChanged,
         thumbnailSourceIsCustom: thumbnailMode === "custom",
       });
     }
@@ -371,39 +364,59 @@ export async function PATCH(
     startBackgroundProcessing(id, {
       generatePreviewFromOriginal: true,
       generateThumbnailFromOriginal: body.generateThumbnail !== false && !customThumb,
-      generateThumbnailOptions: false,
+      generateThumbnailOptions: body.generateThumbnail !== false && !customThumb,
     });
     return NextResponse.json({ ok: true, processingStatus: "PROCESSING" });
   }
   if (body.action === "retry-processing") {
-    startBackgroundProcessing(id, { generatePreviewFromOriginal: true, generateThumbnailFromOriginal: true, generateThumbnailOptions: false });
+    startBackgroundProcessing(id, {
+      generatePreviewFromOriginal: true,
+      generateThumbnailFromOriginal: true,
+      generateThumbnailOptions: true,
+    });
     return NextResponse.json({ ok: true, processingStatus: "PROCESSING" });
   }
   if (body.action === "regenerate-thumbnails") {
     startBackgroundProcessing(id, {
       generatePreviewFromOriginal: !video.assets.some((asset) => asset.kind === "PREVIEW"),
-      generateThumbnailOptions: false,
+      generateThumbnailOptions: true,
       generateThumbnailFromOriginal: true,
     });
     return NextResponse.json({ ok: true, processingStatus: "PROCESSING" });
   }
+  if (body.action === "generate-more-thumbnails") {
+    try {
+      await generateMoreThumbnailOptions(id, Number(body.count) > 0 ? Number(body.count) : 4);
+    } catch (error) {
+      return NextResponse.json(
+        { error: error instanceof Error ? error.message : "Could not generate more thumbnails." },
+        { status: 400 },
+      );
+    }
+    const updatedMore = await prisma.video.findUnique({ where: { id }, include: { assets: true } });
+    return NextResponse.json({ video: serializeVideo(updatedMore!) });
+  }
+  if (body.action === "remove-custom-thumbnail") {
+    try {
+      await restoreAutomaticThumbnail(id);
+    } catch (error) {
+      return NextResponse.json(
+        { error: error instanceof Error ? error.message : "Could not restore the automatic thumbnail." },
+        { status: 400 },
+      );
+    }
+    const restored = await prisma.video.findUnique({ where: { id }, include: { assets: true } });
+    return NextResponse.json({ video: serializeVideo(restored!) });
+  }
   if (body.action === "select-thumbnail") {
-    const option = await prisma.videoAsset.findFirst({
-      where: { id: String(body.assetId || ""), videoId: id, kind: "THUMBNAIL_OPTION" },
-    });
-    if (!option) return NextResponse.json({ error: "Thumbnail option not found." }, { status: 400 });
-    await prisma.videoAsset.deleteMany({ where: { videoId: id, kind: "THUMBNAIL" } });
-    await prisma.videoAsset.create({
-      data: {
-        videoId: id,
-        kind: "THUMBNAIL",
-        storageKey: option.storageKey,
-        bucket: option.bucket,
-        mimeType: option.mimeType,
-        sizeBytes: option.sizeBytes,
-      },
-    });
-    bumpHomepage(video.publicId);
+    try {
+      await selectThumbnailOption(id, String(body.assetId || ""));
+    } catch (error) {
+      return NextResponse.json(
+        { error: error instanceof Error ? error.message : "Thumbnail option not found." },
+        { status: 400 },
+      );
+    }
     const updatedSelection = await prisma.video.findUnique({
       where: { id },
       include: { assets: true },

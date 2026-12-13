@@ -61,6 +61,62 @@ function canvasToBlob(canvas: HTMLCanvasElement) {
   });
 }
 
+export async function extractThumbnailOptions(
+  source: File | string,
+  startSec: number,
+  durationSec: number,
+  count = 6,
+): Promise<{ blob: Blob; objectUrl: string; atSec: number }[]> {
+  const ownedUrl = typeof source === "string" ? null : URL.createObjectURL(source);
+  const url = ownedUrl || (source as string);
+  const video = document.createElement("video");
+  video.muted = true;
+  video.playsInline = true;
+  video.preload = "auto";
+  video.crossOrigin = "anonymous";
+
+  try {
+    await new Promise<void>((resolve, reject) => {
+      video.onloadeddata = () => resolve();
+      video.onerror = () => reject(new Error("Could not read video for thumbnail."));
+      video.src = url;
+      video.load();
+    });
+    const mediaDuration = Number.isFinite(video.duration) ? video.duration : 0;
+    const start = Math.max(0, startSec);
+    const span = Math.max(durationSec > 0 ? durationSec : 4, 0.4);
+    const end = mediaDuration > 0 ? Math.min(start + span, Math.max(mediaDuration - 0.05, 0)) : start + span;
+    const results: { blob: Blob; objectUrl: string; atSec: number }[] = [];
+    for (let i = 0; i < count; i += 1) {
+      const ratio = (i + 0.5) / count;
+      let atSec = start + (end - start) * ratio;
+      if (mediaDuration > 0) atSec = Math.min(atSec, Math.max(mediaDuration - 0.08, 0));
+      let chosen: { blob: Blob; objectUrl: string; atSec: number; score: number } | null = null;
+      for (const nudge of [0, 0.25, 0.55]) {
+        const time = mediaDuration > 0 ? Math.min(atSec + nudge, Math.max(mediaDuration - 0.08, 0)) : atSec + nudge;
+        await seekTo(video, time);
+        const { canvas, score } = captureFrame(video);
+        if (score < 10) continue;
+        const blob = await canvasToBlob(canvas);
+        chosen = { blob, objectUrl: URL.createObjectURL(blob), atSec: time, score };
+        if (score > 16) break;
+      }
+      if (!chosen) {
+        await seekTo(video, atSec);
+        const { canvas } = captureFrame(video);
+        const blob = await canvasToBlob(canvas);
+        chosen = { blob, objectUrl: URL.createObjectURL(blob), atSec, score: 0 };
+      }
+      results.push({ blob: chosen.blob, objectUrl: chosen.objectUrl, atSec: chosen.atSec });
+    }
+    return results;
+  } finally {
+    video.removeAttribute("src");
+    video.load();
+    if (ownedUrl) URL.revokeObjectURL(ownedUrl);
+  }
+}
+
 export async function extractNonBlackThumbnail(
   source: File | string,
   startSec: number,

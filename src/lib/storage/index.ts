@@ -79,6 +79,16 @@ export function verifyMediaToken(input: {
   return timingSafeEqual(a, b);
 }
 
+function encodedMediaKey(key: string) {
+  return key
+    .replace(/\\/g, "/")
+    .replace(/^\/+/, "")
+    .split("/")
+    .filter((part) => part && part !== "..")
+    .map((part) => encodeURIComponent(part))
+    .join("/");
+}
+
 export function signedMediaPath(input: {
   key: string;
   bucket: "private" | "public";
@@ -93,14 +103,18 @@ export function signedMediaPath(input: {
     sig,
   });
   if (input.downloadName) params.set("dl", input.downloadName);
-  const pathKey = input.key
-    .replace(/\\/g, "/")
-    .replace(/^\/+/, "")
-    .split("/")
-    .filter((part) => part && part !== "..")
-    .map((part) => encodeURIComponent(part))
-    .join("/");
-  return `/api/media/${input.bucket}/${pathKey}?${params.toString()}`;
+  return `/api/media/${input.bucket}/${encodedMediaKey(input.key)}?${params.toString()}`;
+}
+
+export function publicMediaPath(input: {
+  key: string;
+  bucket: "private" | "public";
+  ttlSeconds?: number;
+  downloadName?: string;
+}) {
+  if (input.bucket !== "public") return signedMediaPath(input);
+  if (input.downloadName) return signedMediaPath(input);
+  return `/api/media/public/${encodedMediaKey(input.key)}`;
 }
 
 export async function resolvePlaybackUrl(input: {

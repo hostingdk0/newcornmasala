@@ -13,6 +13,9 @@ type Props = {
   existingUrl?: string | null;
   existingName?: string | null;
   maxBytes: number;
+  uploading?: boolean;
+  progress?: number;
+  status?: string | null;
   onSelect: (file: File | null, meta: ImageMeta | null, objectUrl: string | null) => void;
 };
 
@@ -23,6 +26,9 @@ export function ImageDropzone({
   existingUrl,
   existingName,
   maxBytes,
+  uploading = false,
+  progress,
+  status,
   onSelect,
 }: Props) {
   const inputRef = useRef<HTMLInputElement>(null);
@@ -48,8 +54,10 @@ export function ImageDropzone({
           <div className="min-w-0">
             <p className="truncate text-xs font-medium text-white">{file?.name || existingName || "thumbnail.jpg"}</p>
             <p className="text-[11px] text-[#A1A1AA]">
-              {file ? formatBytes(file.size) : null}
-              {meta?.width ? ` · ${meta.width}×${meta.height}` : ""}
+              {uploading
+                ? `Uploading${progress != null ? ` ${progress}%` : "…"}`
+                : status || (file ? formatBytes(file.size) : null)}
+              {!uploading && meta?.width ? ` · ${meta.width}×${meta.height}` : ""}
             </p>
           </div>
           <div className="flex shrink-0">
