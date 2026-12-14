@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Lock, Maximize, Play, Volume2, VolumeX, X } from "lucide-react";
 import { formatDuration, formatInrFromPaise } from "@/lib/utils";
+import { ModalPortal } from "@/components/ui/portal";
 
 type PlayerMode =
   | "loading"
@@ -64,7 +65,8 @@ export function VideoPlayer({
   const [mode, setMode] = useState<PlayerMode>(
     unlocked ? "unlocked" : src || processing ? "loading" : "unavailable",
   );
-  const [showPurchase, setShowPurchase] = useState(false);
+  const [showUnlock, setShowUnlock] = useState(false);
+  const [atLimit, setAtLimit] = useState(false);
   const [current, setCurrent] = useState(0);
   const [mediaDuration, setMediaDuration] = useState(0);
   const [muted, setMuted] = useState(false);
@@ -76,12 +78,17 @@ export function VideoPlayer({
   const tracked = useRef(false);
   const dragging = useRef(false);
   const lockedOut = useRef(false);
+  const showUnlockRef = useRef(false);
+  const atLimitRef = useRef(false);
 
   useEffect(() => {
     tracked.current = false;
     lockedOut.current = false;
+    atLimitRef.current = false;
+    showUnlockRef.current = false;
     setCurrent(0);
-    setShowPurchase(false);
+    setShowUnlock(false);
+    setAtLimit(false);
     setPaused(true);
     setPortrait(height > width && width > 0);
     setAspect(width && height ? `${width} / ${height}` : "16 / 9");
@@ -109,6 +116,9 @@ export function VideoPlayer({
   useEffect(() => {
     if (!overlayOpen) return;
     videoRef.current?.pause();
+    showUnlockRef.current = false;
+    setShowUnlock(false);
+    setPaused(true);
   }, [overlayOpen]);
 
   const previewLen = mediaDuration > 0 ? mediaDuration : Math.max(0, previewDurationSec);
@@ -132,14 +142,37 @@ export function VideoPlayer({
       ? lockedStartPct + lockedWidthPct / 2
       : lockedBeforePct / 2;
   const showLock = !unlocked && fullDuration > previewEnd + 0.05;
-  const showPlayOverlay = paused && !showPurchase && mode !== "unavailable";
+  const showPlayOverlay = paused && !showUnlock && !atLimit && mode !== "unavailable";
   const showPoster = Boolean(posterUrl) && paused && mode !== "playing" && mode !== "unlocked";
 
   function openUnlock() {
+    if (unlocked) return;
+    if (showUnlockRef.current) return;
+    const video = videoRef.current;
+    video?.pause();
+    const duration = video?.duration;
+    if (video && Number.isFinite(duration) && duration > 0) {
+      const end = Math.max(duration - 0.04, 0);
+      if (video.currentTime < end) video.currentTime = end;
+      setCurrent(video.currentTime);
+    }
     lockedOut.current = true;
+    atLimitRef.current = true;
+    showUnlockRef.current = true;
+    setAtLimit(true);
+    setPaused(true);
+    setMode("ended");
+    setShowUnlock(true);
+  }
+
+  function closeUnlock() {
+    showUnlockRef.current = false;
+    setShowUnlock(false);
+    lockedOut.current = true;
+    atLimitRef.current = true;
+    setAtLimit(true);
     videoRef.current?.pause();
     setPaused(true);
-    setShowPurchase(true);
   }
 
   function resumePreview(mediaTime: number, play: boolean, dismissUnlock = false) {
@@ -147,7 +180,10 @@ export function VideoPlayer({
     if (!video) return;
     if (dismissUnlock || lockedOut.current) {
       lockedOut.current = false;
-      setShowPurchase(false);
+      atLimitRef.current = false;
+      showUnlockRef.current = false;
+      setAtLimit(false);
+      setShowUnlock(false);
       onUnlockDismiss?.();
     }
     video.currentTime = clamp(mediaTime, 0, previewLen || video.duration || 0);
@@ -219,8 +255,8 @@ export function VideoPlayer({
   function togglePlay() {
     const video = videoRef.current;
     if (!video || !src) return;
-    if (mode === "ended" && !unlocked) {
-      replayPreview();
+    if (!unlocked && (atLimitRef.current || mode === "ended")) {
+      openUnlock();
       return;
     }
     if (video.paused) {
@@ -353,7 +389,13 @@ export function VideoPlayer({
           }}
           onTimeUpdate={() => {
             if (dragging.current) return;
-            setCurrent(videoRef.current?.currentTime || 0);
+            const video = videoRef.current;
+            const t = video?.currentTime || 0;
+            setCurrent(t);
+            if (unlocked || atLimitRef.current || showUnlockRef.current) return;
+            const duration = video?.duration;
+            const limit = Number.isFinite(duration) && duration > 0 ? duration : previewLen;
+            if (limit > 0 && t >= Math.max(limit - 0.15, 0)) openUnlock();
           }}
           onEnded={() => {
             setPaused(true);
@@ -421,42 +463,49 @@ export function VideoPlayer({
           </button>
         ) : null}
 
-        {!unlocked && showPurchase ? (
-          <div className="absolute inset-0 flex items-center justify-center bg-black/55 p-4">
-            <div className="relative w-full max-w-[360px] rounded-2xl bg-[#1C1C20] p-6 text-center shadow-2xl">
-              <button
-                type="button"
-                aria-label="Close"
-                onClick={() => setShowPurchase(false)}
-                className="absolute top-3 right-3 inline-flex h-8 w-8 min-h-0 items-center justify-center text-[#A1A1AA]"
-              >
-                <X className="h-4 w-4" />
-              </button>
-              <Lock className="mx-auto h-8 w-8 text-[#FF7A00]" strokeWidth={1.75} />
-              <h2 className="mt-3 text-[18px] font-bold text-white">Want to watch the full video?</h2>
-              <p className="mt-2 text-[14px] text-[#A1A1AA]">
-                Unlock the full video instantly for only {formatInrFromPaise(pricePaise)}.
-              </p>
-              <button
-                type="button"
-                onClick={() => {
-                  setShowPurchase(false);
-                  onUnlock?.();
-                }}
-                className="mt-5 flex h-12 min-h-0 w-full items-center justify-center rounded-lg bg-[#FF7A00] text-[15px] font-bold text-white"
-              >
-                Unlock Full Video — {formatInrFromPaise(pricePaise)}
-              </button>
-              <button
-                type="button"
-                onClick={replayPreview}
-                className="mt-3 flex h-11 min-h-0 w-full items-center justify-center rounded-lg border border-[#3F3F46] bg-transparent text-[14px] font-medium text-[#F4F4F5]"
-              >
-                Watch Preview Again
-              </button>
-            </div>
+        <ModalPortal
+          open={!unlocked && showUnlock}
+          onClose={closeUnlock}
+          labelledBy="unlock-preview-title"
+          className="max-w-[340px]"
+        >
+          <div className="relative w-full rounded-2xl bg-[#1C1C20] p-5 text-center shadow-2xl">
+            <button
+              type="button"
+              aria-label="Close"
+              onClick={closeUnlock}
+              className="absolute top-3 right-3 inline-flex h-8 w-8 min-h-0 items-center justify-center rounded-full text-[#A1A1AA] hover:bg-white/5 hover:text-white"
+            >
+              <X className="h-4 w-4" />
+            </button>
+            <span className="mx-auto flex h-11 w-11 items-center justify-center rounded-full bg-[#FF7A00]/12">
+              <Lock className="h-5 w-5 text-[#FF7A00]" strokeWidth={2} />
+            </span>
+            <h2 id="unlock-preview-title" className="mt-3 text-[18px] font-bold text-white">
+              Want to watch the full video?
+            </h2>
+            <p className="mt-2 text-[14px] leading-snug text-[#A1A1AA]">
+              Unlock the full video instantly for only {formatInrFromPaise(pricePaise)}.
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                closeUnlock();
+                onUnlock?.();
+              }}
+              className="mt-5 flex h-12 min-h-0 w-full items-center justify-center rounded-lg bg-[#FF7A00] text-[15px] font-bold text-white"
+            >
+              Unlock Now — {formatInrFromPaise(pricePaise)}
+            </button>
+            <button
+              type="button"
+              onClick={replayPreview}
+              className="mt-3 flex h-11 min-h-0 w-full items-center justify-center rounded-lg border border-[#3F3F46] bg-transparent text-[14px] font-medium text-[#F4F4F5]"
+            >
+              Watch Preview Again
+            </button>
           </div>
-        ) : null}
+        </ModalPortal>
       </div>
 
       <div className="relative mt-2 flex items-center justify-between text-[12px] text-[#A1A1AA]">
