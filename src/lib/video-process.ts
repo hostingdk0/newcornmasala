@@ -837,37 +837,22 @@ export async function repairVideoMedia() {
     if (!hasOriginal) continue;
     if (video.processingStatus === "PROCESSING" || video.processingStatus === "UPLOADING") continue;
     const hasPreview = video.assets.some((asset) => asset.kind === "PREVIEW");
+    const hasThumb = video.assets.some((asset) => asset.kind === "THUMBNAIL");
     const hasOptions = video.assets.some((asset) => asset.kind === "THUMBNAIL_OPTION");
-    const original = video.assets.find((asset) => asset.kind === "ORIGINAL")!;
-    let originalHasAudio = false;
-    try {
-      const obj = await storage().getObjectBuffer({
-        key: original.storageKey,
-        bucket: original.bucket === "public" ? "public" : "private",
-      });
-      const temp = path.join(os.tmpdir(), `probe-orig-${video.id}.mp4`);
-      await fs.promises.writeFile(temp, obj.body);
-      originalHasAudio = (await probeVideo(temp)).hasAudio;
-      await removeTemp(temp);
-    } catch {
-      originalHasAudio = false;
-    }
-    const needAudio = await previewMissingAudio(video.id, originalHasAudio);
-    const needThumb = await thumbnailNeedsRepair(video.id);
-    const customOk =
-      !needThumb &&
-      video.assets.some((asset) => asset.kind === "THUMBNAIL" && isCustomThumbnailKey(asset.storageKey));
-    if (hasPreview && !needAudio && !needThumb && (hasOptions || customOk)) continue;
+    const customOk = video.assets.some(
+      (asset) => asset.kind === "THUMBNAIL" && isCustomThumbnailKey(asset.storageKey),
+    );
+    if (hasPreview && hasThumb && (hasOptions || customOk) && video.processingStatus === "READY") continue;
     queued += 1;
     setTimeout(() => {
       processVideoAssets(video.id, {
-        generatePreviewFromOriginal: !hasPreview || needAudio,
-        generateThumbnailOptions: !customOk,
-        generateThumbnailFromOriginal: needThumb || !customOk,
+        generatePreviewFromOriginal: !hasPreview,
+        generateThumbnailOptions: !customOk && !hasOptions,
+        generateThumbnailFromOriginal: !hasThumb || !customOk,
       }).catch((error) => {
         console.error("Media repair failed", video.id, error);
       });
-    }, queued * 1500);
+    }, queued * 4000);
   }
   return { queued };
 }
