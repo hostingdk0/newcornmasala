@@ -80,6 +80,7 @@ export function VideoPlayer({
   const lockedOut = useRef(false);
   const showUnlockRef = useRef(false);
   const atLimitRef = useRef(false);
+  const playIntentRef = useRef(false);
 
   useEffect(() => {
     tracked.current = false;
@@ -142,7 +143,13 @@ export function VideoPlayer({
       ? lockedStartPct + lockedWidthPct / 2
       : lockedBeforePct / 2;
   const showLock = !unlocked && fullDuration > previewEnd + 0.05;
-  const showPlayOverlay = paused && !showUnlock && !atLimit && mode !== "unavailable";
+  const showPlayOverlay =
+    Boolean(src) &&
+    paused &&
+    !showUnlock &&
+    !atLimit &&
+    mode !== "unavailable" &&
+    mode !== "playing";
   const showPoster = Boolean(posterUrl) && paused && mode !== "playing" && mode !== "unlocked";
 
   function openUnlock() {
@@ -150,8 +157,8 @@ export function VideoPlayer({
     if (showUnlockRef.current) return;
     const video = videoRef.current;
     video?.pause();
-    const duration = video?.duration;
-    if (video && Number.isFinite(duration) && duration > 0) {
+    const duration = video && Number.isFinite(video.duration) ? Number(video.duration) : 0;
+    if (video && duration > 0) {
       const end = Math.max(duration - 0.04, 0);
       if (video.currentTime < end) video.currentTime = end;
       setCurrent(video.currentTime);
@@ -191,8 +198,14 @@ export function VideoPlayer({
     if (play) {
       if (!muted) video.muted = false;
       video.volume = volume;
+      playIntentRef.current = true;
+      setPaused(false);
       setMode("playing");
-      video.play().catch(() => setMode("paused"));
+      video.play().catch(() => {
+        playIntentRef.current = false;
+        setPaused(true);
+        setMode("paused");
+      });
     }
   }
 
@@ -266,16 +279,27 @@ export function VideoPlayer({
         resumePreview(video.currentTime, true);
         return;
       }
+      playIntentRef.current = true;
+      setPaused(false);
+      setMode("playing");
       const play = video.play();
       if (play && typeof play.catch === "function") {
         play.catch((error: unknown) => {
+          playIntentRef.current = false;
+          setPaused(true);
           const message = error instanceof Error ? error.message : "Playback failed";
-          if (/NotAllowedError|interact/i.test(String(message))) return;
+          if (/NotAllowedError|interact/i.test(String(message))) {
+            setMode("paused");
+            return;
+          }
           setLoadError(message);
           setMode("unavailable");
         });
       }
-    } else video.pause();
+    } else {
+      playIntentRef.current = false;
+      video.pause();
+    }
   }
 
   function toggleMute() {
@@ -352,7 +376,7 @@ export function VideoPlayer({
           controls={false}
           disablePictureInPicture
           {...{ "webkit-playsinline": "true", "x-webkit-airplay": "allow" }}
-          onClick={togglePlay}
+          onClick={showPlayOverlay ? undefined : togglePlay}
           onLoadedMetadata={() => {
             const video = videoRef.current;
             const duration = video?.duration || 0;
@@ -375,6 +399,7 @@ export function VideoPlayer({
           onPlay={() => {
             const video = videoRef.current;
             if (video && !muted) video.muted = false;
+            playIntentRef.current = false;
             setPaused(false);
             setMode(unlocked ? "unlocked" : "playing");
             if (!unlocked && !tracked.current) {
@@ -383,6 +408,8 @@ export function VideoPlayer({
             }
           }}
           onPause={() => {
+            if (playIntentRef.current && !videoRef.current?.ended) return;
+            playIntentRef.current = false;
             setPaused(true);
             if (mode === "ended") return;
             setMode(unlocked ? "unlocked" : "paused");
@@ -393,8 +420,8 @@ export function VideoPlayer({
             const t = video?.currentTime || 0;
             setCurrent(t);
             if (unlocked || atLimitRef.current || showUnlockRef.current) return;
-            const duration = video?.duration;
-            const limit = Number.isFinite(duration) && duration > 0 ? duration : previewLen;
+            const duration = video && Number.isFinite(video.duration) ? Number(video.duration) : 0;
+            const limit = duration > 0 ? duration : Number(previewLen) || 0;
             if (limit > 0 && t >= Math.max(limit - 0.15, 0)) openUnlock();
           }}
           onEnded={() => {
@@ -451,13 +478,14 @@ export function VideoPlayer({
           <button
             type="button"
             aria-label="Play"
-            onClick={(event) => {
+            onPointerUp={(event) => {
+              event.preventDefault();
               event.stopPropagation();
               togglePlay();
             }}
-            className="absolute inset-0 z-[2] flex items-center justify-center bg-transparent"
+            className="absolute inset-0 z-[3] flex touch-manipulation items-center justify-center bg-black/20"
           >
-            <span className="flex h-14 w-14 min-h-0 items-center justify-center rounded-full bg-[#FF7A00] shadow-lg">
+            <span className="pointer-events-none flex h-14 w-14 min-h-0 items-center justify-center rounded-full bg-[#FF7A00] shadow-lg">
               <Play className="ml-0.5 h-6 w-6 fill-white text-white" />
             </span>
           </button>
