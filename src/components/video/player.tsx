@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Lock, Maximize, Play, Volume2, VolumeX, X } from "lucide-react";
+import { Loader2, Lock, Maximize, Play, Volume2, VolumeX, X } from "lucide-react";
 import { formatDuration, formatInrFromPaise } from "@/lib/utils";
 import { ModalPortal } from "@/components/ui/portal";
 
@@ -41,6 +41,23 @@ function pct(part: number, whole: number) {
   return clamp((part / whole) * 100, 0, 100);
 }
 
+function finiteDuration(value: number | undefined) {
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0;
+}
+
+function applyInlinePlayback(video: HTMLVideoElement) {
+  video.playsInline = true;
+  video.setAttribute("playsinline", "true");
+  video.setAttribute("webkit-playsinline", "true");
+  video.controls = false;
+  video.disablePictureInPicture = true;
+}
+
+const chromeLayerStyle = {
+  transform: "translateZ(0)",
+  WebkitTransform: "translateZ(0)",
+} as const;
+
 export function VideoPlayer({
   previewUrl,
   fullUrl,
@@ -75,22 +92,39 @@ export function VideoPlayer({
   const [portrait, setPortrait] = useState(height > width && width > 0);
   const [aspect, setAspect] = useState(width && height ? `${width} / ${height}` : "16 / 9");
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [playbackStarted, setPlaybackStarted] = useState(false);
+  const [playRequested, setPlayRequested] = useState(false);
+  const [waiting, setWaiting] = useState(false);
   const tracked = useRef(false);
   const dragging = useRef(false);
   const lockedOut = useRef(false);
   const showUnlockRef = useRef(false);
   const atLimitRef = useRef(false);
-  const playIntentRef = useRef(false);
+  const playRequestedRef = useRef(false);
+
+  function applyMetadata(video: HTMLVideoElement) {
+    setMediaDuration(finiteDuration(video.duration));
+    const nextWidth = video.videoWidth || 0;
+    const nextHeight = video.videoHeight || 0;
+    if (nextWidth && nextHeight) {
+      setPortrait(nextHeight > nextWidth);
+      setAspect(`${nextWidth} / ${nextHeight}`);
+    }
+  }
 
   useEffect(() => {
     tracked.current = false;
     lockedOut.current = false;
     atLimitRef.current = false;
     showUnlockRef.current = false;
+    playRequestedRef.current = false;
     setCurrent(0);
     setShowUnlock(false);
     setAtLimit(false);
     setPaused(true);
+    setPlaybackStarted(false);
+    setPlayRequested(false);
+    setWaiting(false);
     setPortrait(height > width && width > 0);
     setAspect(width && height ? `${width} / ${height}` : "16 / 9");
     setLoadError(null);
@@ -104,21 +138,37 @@ export function VideoPlayer({
       return;
     }
     const video = videoRef.current;
-    if (video && video.readyState >= 1) {
-      const duration = video.duration;
-      setMediaDuration(Number.isFinite(duration) ? duration : 0);
-      setMode("ready");
-    } else {
+    if (!video) {
+      setMediaDuration(0);
+      setMode("loading");
+      return;
+    }
+    applyInlinePlayback(video);
+    const onMeta = () => {
+      applyMetadata(video);
+      setMode((prev) => (prev === "playing" || playRequestedRef.current ? prev : "ready"));
+    };
+    video.addEventListener("loadedmetadata", onMeta);
+    if (video.readyState >= 1) onMeta();
+    else {
       setMediaDuration(0);
       setMode("loading");
     }
+    return () => video.removeEventListener("loadedmetadata", onMeta);
   }, [unlocked, src, processing, width, height]);
+
+  useEffect(() => {
+    const video = videoRef.current;
+    if (video) applyInlinePlayback(video);
+  }, [src]);
 
   useEffect(() => {
     if (!overlayOpen) return;
     videoRef.current?.pause();
+    playRequestedRef.current = false;
     showUnlockRef.current = false;
     setShowUnlock(false);
+    setPlayRequested(false);
     setPaused(true);
   }, [overlayOpen]);
 
@@ -146,18 +196,68 @@ export function VideoPlayer({
   const showPlayOverlay =
     Boolean(src) &&
     paused &&
+    !playRequested &&
     !showUnlock &&
     !atLimit &&
+    mode !== "unavailable";
+  const showPoster = Boolean(posterUrl) && !playbackStarted;
+  const showBuffering =
+    Boolean(src) &&
+    !showUnlock &&
     mode !== "unavailable" &&
-    mode !== "playing";
-  const showPoster = Boolean(posterUrl) && paused && mode !== "playing" && mode !== "unlocked";
+    (playRequested || waiting || (mode === "loading" && !posterUrl && !showPlayOverlay));
+  const [aspectW, aspectH] = aspect.split("/").map((part) => Number(part.trim()));
+  const framePortrait = Number.isFinite(aspectW) && Number.isFinite(aspectH) ? aspectH > aspectW : portrait;
+  const frameStyle = {
+    aspectRatio: aspect,
+    width: framePortrait
+      ? `min(100%, calc(min(80dvh, 720px) * ${Number.isFinite(aspectW) ? aspectW : 9} / ${Number.isFinite(aspectH) ? aspectH : 16}))`
+      : "100%",
+    maxWidth: "100%",
+  } as const;
+
+  function markPlayRequest() {
+    playRequestedRef.current = true;
+    setPlayRequested(true);
+    setWaiting(true);
+    setPaused(false);
+    setMode("playing");
+  }
+
+  function clearPlayRequest() {
+    playRequestedRef.current = false;
+    setPlayRequested(false);
+  }
+
+  function startPlayback(video: HTMLVideoElement) {
+    applyInlinePlayback(video);
+    if (!muted) video.muted = false;
+    video.volume = volume;
+    const play = video.play();
+    markPlayRequest();
+    if (play && typeof play.catch === "function") {
+      play.catch((error: unknown) => {
+        clearPlayRequest();
+        setPaused(true);
+        setWaiting(false);
+        const message = error instanceof Error ? error.message : "Playback failed";
+        if (/NotAllowedError|interact/i.test(String(message))) {
+          setMode("paused");
+          return;
+        }
+        setLoadError(message);
+        setMode("unavailable");
+      });
+    }
+  }
 
   function openUnlock() {
     if (unlocked) return;
     if (showUnlockRef.current) return;
     const video = videoRef.current;
+    clearPlayRequest();
     video?.pause();
-    const duration = video && Number.isFinite(video.duration) ? Number(video.duration) : 0;
+    const duration = finiteDuration(video?.duration);
     if (video && duration > 0) {
       const end = Math.max(duration - 0.04, 0);
       if (video.currentTime < end) video.currentTime = end;
@@ -168,6 +268,7 @@ export function VideoPlayer({
     showUnlockRef.current = true;
     setAtLimit(true);
     setPaused(true);
+    setWaiting(false);
     setMode("ended");
     setShowUnlock(true);
   }
@@ -178,8 +279,10 @@ export function VideoPlayer({
     lockedOut.current = true;
     atLimitRef.current = true;
     setAtLimit(true);
+    clearPlayRequest();
     videoRef.current?.pause();
     setPaused(true);
+    setWaiting(false);
   }
 
   function resumePreview(mediaTime: number, play: boolean, dismissUnlock = false) {
@@ -193,20 +296,9 @@ export function VideoPlayer({
       setShowUnlock(false);
       onUnlockDismiss?.();
     }
-    video.currentTime = clamp(mediaTime, 0, previewLen || video.duration || 0);
+    video.currentTime = clamp(mediaTime, 0, previewLen || finiteDuration(video.duration));
     setCurrent(video.currentTime);
-    if (play) {
-      if (!muted) video.muted = false;
-      video.volume = volume;
-      playIntentRef.current = true;
-      setPaused(false);
-      setMode("playing");
-      video.play().catch(() => {
-        playIntentRef.current = false;
-        setPaused(true);
-        setMode("paused");
-      });
-    }
+    if (play) startPlayback(video);
   }
 
   function replayPreview() {
@@ -220,7 +312,7 @@ export function VideoPlayer({
     const targetFull = clamp(ratio, 0, 1) * fullDuration;
 
     if (unlocked) {
-      video.currentTime = clamp(targetFull, 0, video.duration || fullDuration);
+      video.currentTime = clamp(targetFull, 0, finiteDuration(video.duration) || fullDuration);
       setCurrent(video.currentTime);
       return;
     }
@@ -273,33 +365,25 @@ export function VideoPlayer({
       return;
     }
     if (video.paused) {
-      if (!muted) video.muted = false;
-      video.volume = volume;
       if (!unlocked && lockedOut.current) {
         resumePreview(video.currentTime, true);
         return;
       }
-      playIntentRef.current = true;
-      setPaused(false);
-      setMode("playing");
-      const play = video.play();
-      if (play && typeof play.catch === "function") {
-        play.catch((error: unknown) => {
-          playIntentRef.current = false;
-          setPaused(true);
-          const message = error instanceof Error ? error.message : "Playback failed";
-          if (/NotAllowedError|interact/i.test(String(message))) {
-            setMode("paused");
-            return;
-          }
-          setLoadError(message);
-          setMode("unavailable");
-        });
-      }
-    } else {
-      playIntentRef.current = false;
-      video.pause();
+      startPlayback(video);
+      return;
     }
+    clearPlayRequest();
+    video.pause();
+  }
+
+  function onPlayButtonClick(event: React.MouseEvent<HTMLButtonElement>) {
+    event.stopPropagation();
+    togglePlay();
+  }
+
+  function onVideoClick() {
+    if (showPlayOverlay || showUnlock) return;
+    togglePlay();
   }
 
   function toggleMute() {
@@ -351,56 +435,76 @@ export function VideoPlayer({
   function retryLoad() {
     const video = videoRef.current;
     if (!src) return;
+    setLoadError(null);
     setMode("loading");
+    setWaiting(true);
+    clearPlayRequest();
+    setPaused(true);
+    setPlaybackStarted(false);
     if (video) {
+      applyInlinePlayback(video);
       video.load();
     }
   }
 
   return (
-    <div ref={shellRef} className="w-full">
-      <div className="relative overflow-hidden rounded-[12px] bg-[#1C1C20]">
+    <div ref={shellRef} className="w-full max-w-full overflow-hidden">
+      <div
+        className="relative mx-auto overflow-hidden rounded-[12px] bg-[#1C1C20]"
+        style={{ ...frameStyle, isolation: "isolate" }}
+      >
         <video
           ref={videoRef}
           key={src || "empty"}
           src={src || undefined}
-          className={
-            portrait
-              ? "mx-auto h-[min(80vh,720px)] w-auto max-w-full bg-[#1C1C20] object-contain"
-              : "aspect-video w-full bg-[#1C1C20] object-contain"
-          }
-          style={{ aspectRatio: aspect }}
+          className="absolute inset-0 z-0 h-full w-full bg-[#1C1C20] object-contain"
+          style={{
+            visibility: playbackStarted ? "visible" : "hidden",
+            pointerEvents: playbackStarted && !showPlayOverlay ? "auto" : "none",
+          }}
           poster={posterUrl || undefined}
           playsInline
           preload="metadata"
           controls={false}
           disablePictureInPicture
           {...{ "webkit-playsinline": "true", "x-webkit-airplay": "allow" }}
-          onClick={showPlayOverlay ? undefined : togglePlay}
+          onClick={onVideoClick}
           onLoadedMetadata={() => {
             const video = videoRef.current;
-            const duration = video?.duration || 0;
-            setMediaDuration(Number.isFinite(duration) ? duration : 0);
-            const width = video?.videoWidth || 0;
-            const height = video?.videoHeight || 0;
-            if (width && height) {
-              setPortrait(height > width);
-              setAspect(`${width} / ${height}`);
+            if (video) applyInlinePlayback(video);
+            setMediaDuration(finiteDuration(video?.duration));
+            const nextWidth = video?.videoWidth || 0;
+            const nextHeight = video?.videoHeight || 0;
+            if (nextWidth && nextHeight) {
+              setPortrait(nextHeight > nextWidth);
+              setAspect(`${nextWidth} / ${nextHeight}`);
             }
-            if (!unlocked) setMode((prev) => (prev === "playing" ? prev : "ready"));
+            if (!unlocked) {
+              setMode((prev) => (prev === "playing" || playRequestedRef.current ? prev : "ready"));
+            }
           }}
           onCanPlay={() => {
+            if (playRequestedRef.current) return;
             if (!unlocked) {
               setMode((prev) =>
                 prev === "playing" || prev === "ended" || prev === "paused" ? prev : "ready",
               );
             }
           }}
+          onWaiting={() => setWaiting(true)}
+          onSeeking={() => setWaiting(true)}
+          onSeeked={() => setWaiting(false)}
+          onPlaying={() => {
+            setWaiting(false);
+            clearPlayRequest();
+          }}
           onPlay={() => {
             const video = videoRef.current;
             if (video && !muted) video.muted = false;
-            playIntentRef.current = false;
+            clearPlayRequest();
+            setPlaybackStarted(true);
             setPaused(false);
+            setWaiting(false);
             setMode(unlocked ? "unlocked" : "playing");
             if (!unlocked && !tracked.current) {
               tracked.current = true;
@@ -408,9 +512,10 @@ export function VideoPlayer({
             }
           }}
           onPause={() => {
-            if (playIntentRef.current && !videoRef.current?.ended) return;
-            playIntentRef.current = false;
+            if (playRequestedRef.current && !videoRef.current?.ended) return;
+            clearPlayRequest();
             setPaused(true);
+            setWaiting(false);
             if (mode === "ended") return;
             setMode(unlocked ? "unlocked" : "paused");
           }}
@@ -420,12 +525,14 @@ export function VideoPlayer({
             const t = video?.currentTime || 0;
             setCurrent(t);
             if (unlocked || atLimitRef.current || showUnlockRef.current) return;
-            const duration = video && Number.isFinite(video.duration) ? Number(video.duration) : 0;
+            const duration = finiteDuration(video?.duration);
             const limit = duration > 0 ? duration : Number(previewLen) || 0;
             if (limit > 0 && t >= Math.max(limit - 0.15, 0)) openUnlock();
           }}
           onEnded={() => {
+            clearPlayRequest();
             setPaused(true);
+            setWaiting(false);
             setMode("ended");
             setCurrent(videoRef.current?.duration || current);
             if (!unlocked) openUnlock();
@@ -441,27 +548,37 @@ export function VideoPlayer({
                   : mediaError?.code === 2
                     ? "The preview could not be downloaded. Check the connection and try again."
                     : "Unable to load preview.");
+            clearPlayRequest();
+            setWaiting(false);
             setLoadError(detail);
             if (!unlocked) setMode("unavailable");
           }}
         />
+
         {showPoster ? (
           // eslint-disable-next-line @next/next/no-img-element
           <img
             src={posterUrl || ""}
             alt=""
             className="pointer-events-none absolute inset-0 z-[1] h-full w-full bg-[#1C1C20] object-contain"
+            style={chromeLayerStyle}
           />
         ) : null}
 
-        {!unlocked && mode === "loading" && !posterUrl ? (
-          <div className="absolute inset-0 flex flex-col items-center justify-center bg-[#1C1C20]/80 text-center">
-            <p className="text-[14px] text-[#A1A1AA]">Loading preview…</p>
+        {showBuffering ? (
+          <div
+            className="pointer-events-none absolute inset-0 z-[2] flex items-center justify-center bg-black/20"
+            style={chromeLayerStyle}
+          >
+            <Loader2 className="h-8 w-8 animate-spin text-[#FF7A00]" />
           </div>
         ) : null}
 
         {!unlocked && mode === "unavailable" ? (
-          <div className="absolute inset-0 flex flex-col items-center justify-center bg-[#1C1C20] px-6 text-center">
+          <div
+            className="absolute inset-0 z-[4] flex flex-col items-center justify-center bg-[#1C1C20] px-6 text-center"
+            style={chromeLayerStyle}
+          >
             <p className="text-[16px] font-bold text-[#F4F4F5]">Unable to load preview. Please try again.</p>
             {loadError ? <p className="mt-2 max-w-sm text-[13px] text-[#A1A1AA]">{loadError}</p> : null}
             <button
@@ -477,16 +594,13 @@ export function VideoPlayer({
         {showPlayOverlay ? (
           <button
             type="button"
-            aria-label="Play"
-            onPointerUp={(event) => {
-              event.preventDefault();
-              event.stopPropagation();
-              togglePlay();
-            }}
-            className="absolute inset-0 z-[3] flex touch-manipulation items-center justify-center bg-black/20"
+            aria-label="Play preview"
+            onClick={onPlayButtonClick}
+            className="absolute inset-0 z-[3] flex min-h-0 touch-manipulation items-center justify-center bg-transparent"
+            style={chromeLayerStyle}
           >
-            <span className="pointer-events-none flex h-14 w-14 min-h-0 items-center justify-center rounded-full bg-[#FF7A00] shadow-lg">
-              <Play className="ml-0.5 h-6 w-6 fill-white text-white" />
+            <span className="pointer-events-none flex h-16 w-16 items-center justify-center rounded-full bg-[#FF7A00] shadow-[0_8px_24px_rgba(0,0,0,0.45)]">
+              <Play className="ml-0.5 h-7 w-7 fill-white text-white" />
             </span>
           </button>
         ) : null}

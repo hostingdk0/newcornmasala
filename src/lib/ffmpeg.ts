@@ -315,9 +315,16 @@ function previewArgs(input: {
     );
   }
   if (input.fps && input.fps > 0) args.push("-r", String(input.fps));
-  args.push("-vf", input.vf, "-c:v", "libx264");
-  if (input.profile) args.push("-profile:v", input.profile);
-  if (input.level) args.push("-level", input.level);
+  args.push(
+    "-vf",
+    input.vf,
+    "-c:v",
+    "libx264",
+    "-profile:v",
+    input.profile || "main",
+    "-level",
+    input.level || "4.0",
+  );
   args.push(
     "-preset",
     input.preset,

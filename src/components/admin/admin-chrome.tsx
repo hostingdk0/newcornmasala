@@ -94,7 +94,7 @@ function AdminNavBody({
 }
 
 export function AdminChrome() {
-  const pathname = usePathname();
+  const pathname = usePathname() || "";
   const [open, setOpen] = useState(false);
 
   useEffect(() => {

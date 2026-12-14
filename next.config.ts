@@ -49,7 +49,6 @@ const nextConfig: NextConfig = {
         headers: [
           { key: "Accept-Ranges", value: "bytes" },
           { key: "X-Content-Type-Options", value: "nosniff" },
-          { key: "Cache-Control", value: "public, max-age=3600, no-transform" },
         ],
       },
     ];

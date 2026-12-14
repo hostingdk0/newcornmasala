@@ -10,9 +10,9 @@ import { BrandLogo } from "@/components/site/wordmark";
 
 export function AccountLoginForm() {
   const search = useSearchParams();
-  const next = search.get("next") || "/account";
+  const next = search?.get("next") || "/account";
   const [tab, setTab] = useState<"login" | "register">(
-    search.get("tab") === "register" ? "register" : "login",
+    search?.get("tab") === "register" ? "register" : "login",
   );
   const [busy, setBusy] = useState(false);
   const [username, setUsername] = useState("");
