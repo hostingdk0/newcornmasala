@@ -22,6 +22,7 @@ async function main() {
     PREVIEW_SCALE_FILTER,
     ffmpegVersion,
     fitPreviewSize,
+    previewScaleFilter,
     generatePreview,
     generateThumbnail,
     generateThumbnailOptions,
@@ -183,7 +184,7 @@ try {
       evenPositive(fixed.width) &&
       evenPositive(fixed.height) &&
       fixed.hasAudio,
-    `output ${fixed.width}x${fixed.height} audio=${fixed.hasAudio} duration=${fixed.durationSec}s filter=${PREVIEW_SCALE_FILTER}`,
+    `output ${fixed.width}x${fixed.height} audio=${fixed.hasAudio} duration=${fixed.durationSec}s filter=${previewScaleFilter(720, 1280)} expected=${PREVIEW_SCALE_FILTER}`,
   );
   const fixedProbe = await probeVideo(fixed.path);
   record(

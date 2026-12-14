@@ -9,8 +9,10 @@ import { sniffImageMime } from "@/lib/media-mime";
 
 function ffmpegBin() {
   const envPath = getEnv().ffmpegPath;
+  if (envPath && envPath !== "ffmpeg" && fs.existsSync(envPath)) return envPath;
+  if (ffmpegStatic && fs.existsSync(ffmpegStatic)) return ffmpegStatic;
   if (envPath && envPath !== "ffmpeg") return envPath;
-  return ffmpegStatic || "ffmpeg";
+  return "ffmpeg";
 }
 
 function ffprobeBin() {
@@ -29,8 +31,7 @@ function ensureExecutable(bin: string) {
 }
 
 function cpuThreads() {
-  const n = os.cpus()?.length || 1;
-  return Math.max(1, Math.min(2, n));
+  return 1;
 }
 
 function even(value: number) {
@@ -49,8 +50,11 @@ export function fitPreviewSize(
   return { width: even(w * scale), height: even(h * scale), scale };
 }
 
-export const PREVIEW_SCALE_FILTER =
-  "scale=1280:1280:force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1,format=yuv420p";
+export function previewScaleFilter(width: number, height: number) {
+  return `scale=${even(width)}:${even(height)},setsar=1,format=yuv420p`;
+}
+
+export const PREVIEW_SCALE_FILTER = previewScaleFilter(720, 1280);
 
 /** The previous preview scale. 1440×2560 becomes 1280×2276, which exceeds H.264 level 3.1 MaxFS (3600 MBs). */
 export const LEGACY_UNSAFE_SCALE_FILTER = "scale='min(1280,iw)':-2";
@@ -89,23 +93,25 @@ export class FfmpegError extends Error {
   }
 }
 
+function summarizeStderr(stderr: string) {
+  const lines = stderr.split(/\r?\n/);
+  const important = lines.filter((line) =>
+    /error while|invalid argument|not divisible|level limit|frame MB size|Could not open encoder|Conversion failed|Nothing was written|Unknown encoder|No option|not found|Generic error in an external library|failed to/i.test(
+      line,
+    ),
+  );
+  const tail = lines.filter(Boolean).slice(-24);
+  const body = important.length ? `${important.join("\n")}\n---\n${tail.join("\n")}` : tail.join("\n");
+  return body.slice(0, 4000);
+}
+
 export function formatFfmpegLog(logs: FfmpegAttemptLog[]) {
   return logs
-    .map((log, index) => {
-      const important = log.stderr
-        .split(/\r?\n/)
-        .filter((line) =>
-          /error|invalid|divisible|level limit|encoder|failed|height|width|EOF|Conversion failed|Nothing was written/i.test(
-            line,
-          ),
-        )
-        .join("\n");
-      return [
-        `--- attempt ${index + 1} exit ${log.code} ---`,
-        log.command,
-        important || log.stderr.slice(-2500),
-      ].join("\n");
-    })
+    .map((log, index) =>
+      [`--- attempt ${index + 1} exit ${log.code} ---`, log.command, summarizeStderr(log.stderr) || log.stderr.slice(-2500)].join(
+        "\n",
+      ),
+    )
     .join("\n\n")
     .slice(0, 12000);
 }
@@ -158,17 +164,9 @@ async function run(
           };
           if (code === 0) resolve({ stdout, stderr, log });
           else {
-            const important = stderr
-              .split(/\r?\n/)
-              .filter((line) =>
-                /error|invalid|divisible|level limit|encoder|failed|height|width|EOF|Conversion failed|Nothing was written/i.test(
-                  line,
-                ),
-              )
-              .join("\n");
             reject(
               new FfmpegError(
-                `${path.basename(bin)} failed (${code}): ${important || stderr.slice(-2000)}`,
+                `${path.basename(bin)} failed (${code}): ${summarizeStderr(stderr) || stderr.slice(-2000)}`,
                 [log],
               ),
             );
@@ -287,11 +285,13 @@ function previewArgs(input: {
   seek: "input" | "output";
   preset: string;
   crf: string;
-  profile: string;
-  level: string;
+  vf: string;
+  profile?: string;
+  level?: string;
+  fps?: number;
 }): string[] {
   const threads = String(cpuThreads());
-  const args = ["-hide_banner", "-nostdin", "-y", "-threads", threads, "-filter_threads", "1"];
+  const args = ["-hide_banner", "-nostdin", "-y", "-threads", threads];
   if (input.seek === "input") {
     args.push("-ss", input.start, "-i", input.sourcePath, "-t", input.length);
   } else {
@@ -314,23 +314,17 @@ function previewArgs(input: {
       "aresample=async=1",
     );
   }
+  if (input.fps && input.fps > 0) args.push("-r", String(input.fps));
+  args.push("-vf", input.vf, "-c:v", "libx264");
+  if (input.profile) args.push("-profile:v", input.profile);
+  if (input.level) args.push("-level", input.level);
   args.push(
-    "-vf",
-    PREVIEW_SCALE_FILTER,
-    "-c:v",
-    "libx264",
-    "-profile:v",
-    input.profile,
-    "-level",
-    input.level,
     "-preset",
     input.preset,
     "-pix_fmt",
     "yuv420p",
     "-crf",
     input.crf,
-    "-x264-params",
-    `threads=${threads}:sliced-threads=0`,
     "-movflags",
     "+faststart",
     "-avoid_negative_ts",
@@ -393,49 +387,44 @@ export async function generatePreview(input: {
   const length = String(Math.max(1, input.durationSec));
   const bin = ffmpegBin();
   const source = await probeVideo(input.sourcePath);
-  const fitted = fitPreviewSize(source.displayWidth || source.width, source.displayHeight || source.height);
-  if (!isEvenPositive(fitted.width) || !isEvenPositive(fitted.height)) {
-    throw new Error(`Refusing to encode preview at invalid size ${fitted.width}x${fitted.height}.`);
+  const displayW = source.displayWidth || source.width;
+  const displayH = source.displayHeight || source.height;
+  const sizes = [fitPreviewSize(displayW, displayH, 1280), fitPreviewSize(displayW, displayH, 720)].filter(
+    (size, index, list) =>
+      isEvenPositive(size.width) &&
+      isEvenPositive(size.height) &&
+      list.findIndex((item) => item.width === size.width && item.height === size.height) === index,
+  );
+  if (!sizes.length) {
+    throw new Error(`Refusing to encode preview at invalid size ${displayW}x${displayH}.`);
   }
   const hasAudio = source.hasAudio;
-  const attempts = [
-    previewArgs({
+  const fps = source.fps > 31 ? 30 : undefined;
+  const attempts: string[][] = [];
+  for (const size of sizes) {
+    const vf = previewScaleFilter(size.width, size.height);
+    const shared = {
       sourcePath: input.sourcePath,
       out,
       start,
       length,
       hasAudio,
-      seek: "output",
-      preset: "veryfast",
-      crf: "23",
-      profile: "main",
-      level: "4.0",
-    }),
-    previewArgs({
-      sourcePath: input.sourcePath,
-      out,
-      start,
-      length,
-      hasAudio,
-      seek: "input",
-      preset: "veryfast",
-      crf: "23",
-      profile: "main",
-      level: "4.0",
-    }),
-    previewArgs({
-      sourcePath: input.sourcePath,
-      out,
-      start,
-      length,
-      hasAudio,
-      seek: "output",
-      preset: "ultrafast",
-      crf: "26",
-      profile: "main",
-      level: "4.0",
-    }),
-  ];
+      vf,
+      fps,
+    };
+    attempts.push(
+      previewArgs({ ...shared, seek: "output", preset: "ultrafast", crf: "26" }),
+      previewArgs({ ...shared, seek: "input", preset: "ultrafast", crf: "26" }),
+      previewArgs({
+        ...shared,
+        seek: "output",
+        preset: "veryfast",
+        crf: "23",
+        profile: "baseline",
+        level: size.width * size.height <= 1280 * 720 ? "3.1" : "4.0",
+      }),
+    );
+  }
   const probed = await runPreviewAttempts(bin, out, attempts, hasAudio);
   return {
     path: out,
@@ -473,7 +462,7 @@ export async function generateThumbnail(input: {
       : await probeDuration(input.sourcePath).catch(() => 0);
   const start = clampSeek(input.atSec ?? 0.4, durationSec).toFixed(3);
   const bin = ffmpegBin();
-  const scale = "scale=1280:1280:force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1";
+  const scale = "scale=720:720:force_original_aspect_ratio=decrease,setsar=1";
   const attempts = [
     [
       "-hide_banner",

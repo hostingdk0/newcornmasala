@@ -6,9 +6,9 @@ import { prisma } from "@/lib/db";
 import {
   FfmpegError,
   formatFfmpegLog,
-  PREVIEW_SCALE_FILTER,
   ffmpegVersion,
   fitPreviewSize,
+  previewScaleFilter,
   generatePreview,
   generateSuitableThumbnail,
   generateThumbnailOptions,
@@ -339,8 +339,8 @@ export async function processVideoAssets(
           `input coded ${meta.width}x${meta.height} display ${meta.displayWidth}x${meta.displayHeight}`,
           `codec=${meta.videoCodec || "unknown"} pix=${meta.pixFmt || "unknown"} fps=${Number(meta.fps || 0).toFixed(3)} rotate=${meta.rotation} audio=${meta.audioCodec || (meta.hasAudio ? "yes" : "none")}`,
           `planned preview ${fitted.width}x${fitted.height}`,
-          `vf ${PREVIEW_SCALE_FILTER}`,
-          "encoder libx264 profile=main level=4.0 pix_fmt=yuv420p aac-if-audio faststart",
+          `vf ${previewScaleFilter(fitted.width, fitted.height)}`,
+          "encoder libx264 pix_fmt=yuv420p aac-if-audio faststart threads=1",
         ].join("\n"),
       },
     });
