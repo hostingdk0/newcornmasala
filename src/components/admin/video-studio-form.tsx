@@ -55,6 +55,8 @@ export type StudioExisting = {
   processingLabel: string;
   processingProgress: number;
   processingError: string | null;
+  processingStage?: string | null;
+  processingLog?: string | null;
   durationSec: number;
   thumbnailUrl: string | null;
   thumbnailCustom?: boolean;
@@ -77,6 +79,8 @@ type VideoPayload = {
   processingLabel?: string;
   processingProgress?: number;
   processingError?: string | null;
+  processingStage?: string | null;
+  processingLog?: string | null;
   thumbnailUrl?: string | null;
   thumbnailCustom?: boolean;
   thumbnailOptions?: { id: string; atSec: number; url: string }[];
@@ -140,6 +144,7 @@ export function VideoStudioForm({
   const thumbPersistedRef = useRef(Boolean(existing?.thumbnailUrl));
   const previewGenRef = useRef(0);
   const pendingSelectAtSecRef = useRef<number | null>(null);
+  const selectedOptionIdRef = useRef<string | null>(existing?.selectedOptionId || null);
   const publicIdRef = useRef(existing?.publicId || nextPublicId);
   const host = useMemo(() => {
     try {
@@ -195,16 +200,26 @@ export function VideoStudioForm({
   const [processingLabel, setProcessingLabel] = useState(existing?.processingLabel || "");
   const [processingProgress, setProcessingProgress] = useState(existing?.processingProgress || 0);
   const [processingError, setProcessingError] = useState(existing?.processingError || null);
+  const [processingStage, setProcessingStage] = useState(existing?.processingStage || "");
+  const [processingLog, setProcessingLog] = useState(existing?.processingLog || "");
+  const [logOpen, setLogOpen] = useState(false);
+  const [retrying, setRetrying] = useState(false);
   const [thumbExistingUrl, setThumbExistingUrl] = useState(existing?.thumbnailUrl || null);
   const [thumbCustom, setThumbCustom] = useState(Boolean(existing?.thumbnailCustom));
   const [thumbGenerating, setThumbGenerating] = useState(false);
+  const [generateMoreError, setGenerateMoreError] = useState<string | null>(null);
+  const [brokenThumbs, setBrokenThumbs] = useState<Record<string, true>>({});
   const [thumbUploading, setThumbUploading] = useState(false);
   const [thumbUploadStatus, setThumbUploadStatus] = useState<string | null>(null);
   const [generatingMore, setGeneratingMore] = useState(false);
   const [thumbOptions, setThumbOptions] = useState<ThumbOption[]>(
     (existing?.thumbnailOptions || []).map((item) => ({ ...item })),
   );
-  const [selectedOptionId, setSelectedOptionId] = useState<string | null>(existing?.selectedOptionId || null);
+  const [selectedOptionId, setSelectedOptionIdState] = useState<string | null>(existing?.selectedOptionId || null);
+  function setSelectedOptionId(value: string | null) {
+    selectedOptionIdRef.current = value;
+    setSelectedOptionIdState(value);
+  }
   const [previewServerUrl, setPreviewServerUrl] = useState(existing?.previewUrl || null);
   const [hasPreview, setHasPreview] = useState(Boolean(existing?.hasPreview || existing?.previewUrl));
   const [hasOriginal, setHasOriginal] = useState(Boolean(existing?.hasOriginal || existing?.originalUrl));
@@ -274,6 +289,8 @@ export function VideoStudioForm({
       setProcessingLabel(data.video.processingLabel);
       setProcessingProgress(data.video.processingProgress);
       setProcessingError(data.video.processingError);
+      if (data.video.processingStage != null) setProcessingStage(data.video.processingStage);
+      if (data.video.processingLog != null) setProcessingLog(data.video.processingLog);
       applyVideoPayload(data.video);
       if (typeof data.video.hasPreview === "boolean") setHasPreview(data.video.hasPreview);
       if (typeof data.video.hasOriginal === "boolean") setHasOriginal(data.video.hasOriginal);
@@ -290,6 +307,23 @@ export function VideoStudioForm({
       stop = true;
     };
   }, [videoId, processing]);
+
+  useEffect(() => {
+    if (processing === "READY") {
+      setThumbGenerating(false);
+      setRetrying(false);
+    } else if (processing === "FAILED") {
+      setThumbGenerating(false);
+      setRetrying(false);
+    } else if (
+      (processing === "PROCESSING" || processing === "PENDING") &&
+      thumbMode === "auto" &&
+      !thumbCustom &&
+      thumbOptions.length === 0
+    ) {
+      setThumbGenerating(true);
+    }
+  }, [processing, thumbMode, thumbCustom, thumbOptions.length]);
 
   useEffect(() => {
     if (skipPreviewDebounceRef.current) {
@@ -378,6 +412,8 @@ export function VideoStudioForm({
     if (video.processingLabel) setProcessingLabel(video.processingLabel);
     if (typeof video.processingProgress === "number") setProcessingProgress(video.processingProgress);
     if (video.processingError !== undefined) setProcessingError(video.processingError || null);
+    if (video.processingStage !== undefined) setProcessingStage(video.processingStage || "");
+    if (video.processingLog !== undefined) setProcessingLog(video.processingLog || "");
     if (video.thumbnailUrl) setThumbExistingUrl(video.thumbnailUrl);
     if (typeof video.thumbnailCustom === "boolean") setThumbCustom(video.thumbnailCustom);
     if (video.previewUrl) setPreviewServerUrl(video.previewUrl);
@@ -385,11 +421,15 @@ export function VideoStudioForm({
     if (typeof video.hasOriginal === "boolean") setHasOriginal(video.hasOriginal);
     if (video.thumbnailOptions) {
       setThumbOptions((current) => {
+        if (!video.thumbnailOptions?.length && current.some((item) => item.local)) return current;
         current.filter((item) => item.local).forEach((item) => URL.revokeObjectURL(item.url));
         return video.thumbnailOptions || [];
       });
+      if (video.thumbnailOptions.length) setThumbGenerating(false);
       const pending = pendingSelectAtSecRef.current;
-      if (pending != null && video.thumbnailOptions.length) {
+      const currentSelected = selectedOptionIdRef.current;
+      const keepManual = Boolean(currentSelected && !String(currentSelected).startsWith("local-"));
+      if (pending != null && video.thumbnailOptions.length && !keepManual) {
         const closest = video.thumbnailOptions.reduce((best, item) =>
           Math.abs(item.atSec - pending) < Math.abs(best.atSec - pending) ? item : best,
         );
@@ -403,10 +443,10 @@ export function VideoStudioForm({
             body: JSON.stringify({ action: "select-thumbnail", assetId: closest.id }),
           });
         }
-      } else if (video.selectedOptionId) {
+      } else if (video.selectedOptionId && !keepManual) {
         setSelectedOptionId(video.selectedOptionId);
       }
-    } else if (video.selectedOptionId) {
+    } else if (video.selectedOptionId && !(selectedOptionIdRef.current && !String(selectedOptionIdRef.current).startsWith("local-"))) {
       setSelectedOptionId(video.selectedOptionId);
     }
   }
@@ -456,8 +496,17 @@ export function VideoStudioForm({
   }
 
   async function generateMoreThumbs() {
-    if (!videoId) return;
+    if (!videoId) {
+      setGenerateMoreError("Save the draft before generating more thumbnails.");
+      return;
+    }
+    if (!hasOriginal) {
+      setGenerateMoreError("Upload the original video before generating more thumbnails.");
+      return;
+    }
+    if (generatingMore) return;
     setGeneratingMore(true);
+    setGenerateMoreError(null);
     try {
       const res = await fetch(`/api/admin/videos/${videoId}`, {
         method: "PATCH",
@@ -468,7 +517,9 @@ export function VideoStudioForm({
       if (!res.ok) throw new Error(json.error || "Could not generate more thumbnails.");
       if (json.video) applyVideoPayload(json.video);
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Could not generate more thumbnails.");
+      const message = err instanceof Error ? err.message : "Could not generate more thumbnails.";
+      setGenerateMoreError(message);
+      toast.error(message);
     } finally {
       setGeneratingMore(false);
     }
@@ -554,7 +605,13 @@ export function VideoStudioForm({
     }
   }
 
-  async function generateLocalThumbnail(file: File) {
+  async function generateLocalThumbnail(file: File, meta?: VideoMeta | null) {
+    const pixels = (meta?.width || 0) * (meta?.height || 0);
+    const tooHeavy = file.size > 8 * 1024 * 1024 || pixels > 1_200_000;
+    if (tooHeavy) {
+      setThumbGenerating(true);
+      return;
+    }
     setThumbGenerating(true);
     try {
       const extracted = await extractThumbnailOptions(file, previewStartSec, previewDurationSec, 6);
@@ -608,7 +665,7 @@ export function VideoStudioForm({
       setUploading(false);
       return;
     }
-    if (thumbMode === "auto") void generateLocalThumbnail(file);
+    if (thumbMode === "auto") void generateLocalThumbnail(file, meta);
     void startImmediateUpload(file);
   }
 
@@ -812,17 +869,36 @@ export function VideoStudioForm({
   }
 
   const testSrc = previewObjectUrl || previewServerUrl || videoUrl || existing?.previewUrl || existing?.originalUrl || null;
+  const dropzoneKind = uploading
+    ? "uploading"
+    : processing === "FAILED"
+      ? "failed"
+      : retrying
+        ? "retrying"
+        : processing === "PROCESSING" || processing === "PENDING"
+          ? "processing"
+          : processing === "READY"
+            ? "ready"
+            : "idle";
   const statusHint = uploading
     ? `Uploading ${upload?.percent ?? 0}%`
     : processing === "PROCESSING" || processing === "PENDING"
       ? `${processingLabel || "Processing"} ${processingProgress ? `${processingProgress}%` : ""}`.trim()
       : processing === "FAILED"
-        ? "Processing failed"
+        ? processingLabel || (processingStage === "preview" ? "Preview failed" : "Processing failed")
         : processing === "READY"
           ? "Ready to publish"
           : uploaded
             ? "Uploaded"
             : "Waiting for video";
+  const visibleThumbs = thumbOptions.filter((option) => option.url && !brokenThumbs[option.url]);
+  const generateMoreBlockedReason = !hasOriginal
+    ? "Upload the original video first"
+    : !videoId
+      ? "Saving draft…"
+      : generatingMore
+        ? "Generating additional frames…"
+        : null;
 
   return (
     <form
@@ -851,6 +927,7 @@ export function VideoStudioForm({
           uploaded={uploaded && !uploading}
           error={error}
           statusText={statusHint}
+          statusKind={dropzoneKind}
           onRetry={() => {
             if (videoFile) void startImmediateUpload(videoFile);
           }}
@@ -888,11 +965,15 @@ export function VideoStudioForm({
               </button>
             </div>
             {thumbMode === "auto" ? (
-              thumbOptions.length || thumbGenerating || thumbExistingUrl ? (
+              visibleThumbs.length || thumbGenerating || thumbExistingUrl ? (
                 <div className="overflow-hidden rounded-xl border border-[#2C2C30] bg-[#0c0c0e] p-2">
                   <div className="grid grid-cols-3 gap-2">
-                    {(thumbOptions.length ? thumbOptions : [{ id: "pending", atSec: 0, url: thumbExistingUrl || "", local: true }]).map(
-                      (option) => {
+                    {(visibleThumbs.length
+                      ? visibleThumbs
+                      : thumbExistingUrl
+                        ? [{ id: selectedOptionId, atSec: 0, url: thumbExistingUrl, local: true }]
+                        : []
+                    ).map((option) => {
                         const selected = option.id
                           ? option.id === selectedOptionId
                           : option.url === thumbExistingUrl;
@@ -909,12 +990,19 @@ export function VideoStudioForm({
                               }
                               void selectThumbOption(option.id, option.atSec, option.url);
                             }}
-                            className={`relative overflow-hidden rounded-lg border ${
+                            className={`relative overflow-hidden rounded-lg border-2 ${
                               selected ? "border-[#FF7A00]" : "border-[#2C2C30]"
                             }`}
                           >
                             {/* eslint-disable-next-line @next/next/no-img-element */}
-                            <img src={option.url} alt="" className="aspect-video w-full object-cover" />
+                            <img
+                              src={option.url}
+                              alt=""
+                              className="aspect-video w-full object-cover"
+                              onError={() => {
+                                if (option.url) setBrokenThumbs((current) => ({ ...current, [option.url]: true }));
+                              }}
+                            />
                             {selected ? (
                               <span className="absolute top-1 right-1 flex h-4 w-4 items-center justify-center rounded-full bg-[#FF7A00] text-white">
                                 <Check className="h-3 w-3" strokeWidth={3} />
@@ -925,10 +1013,9 @@ export function VideoStudioForm({
                             </span>
                           </button>
                         );
-                      },
-                    )}
-                    {thumbGenerating && thumbOptions.length < 6
-                      ? Array.from({ length: Math.max(0, 6 - Math.max(thumbOptions.length, 1)) }).map((_, index) => (
+                      })}
+                    {thumbGenerating && visibleThumbs.length < 6
+                      ? Array.from({ length: Math.max(0, 6 - Math.max(visibleThumbs.length, 1)) }).map((_, index) => (
                           <div
                             key={`skel-${index}`}
                             className="flex aspect-video items-center justify-center rounded-lg border border-dashed border-[#2C2C30] bg-[#09090B]"
@@ -940,17 +1027,37 @@ export function VideoStudioForm({
                   </div>
                   <div className="mt-2 flex items-center justify-between gap-2 px-1">
                     <p className="text-[11px] text-[#A1A1AA]">
-                      {thumbGenerating ? "Generating thumbnails…" : "Select a frame from the preview"}
+                      {thumbGenerating
+                        ? "Generating thumbnails…"
+                        : generatingMore
+                          ? "Generating more frames…"
+                          : "Select a frame from the preview"}
                     </p>
                     <button
                       type="button"
-                      disabled={generatingMore || !hasOriginal || thumbGenerating}
+                      disabled={Boolean(generateMoreBlockedReason)}
+                      title={generateMoreBlockedReason || "Generate additional thumbnail frames"}
                       onClick={() => void generateMoreThumbs()}
                       className="h-7 min-h-0 rounded-md border border-[#2C2C30] px-2 text-[11px] text-white disabled:opacity-50"
                     >
                       {generatingMore ? "Generating…" : "Generate More"}
                     </button>
                   </div>
+                  {generateMoreBlockedReason && !generatingMore && !hasOriginal ? (
+                    <p className="mt-1 px-1 text-[11px] text-[#A1A1AA]">{generateMoreBlockedReason}</p>
+                  ) : null}
+                  {generateMoreError ? (
+                    <div className="mt-2 flex items-center justify-between gap-2 px-1">
+                      <p className="text-[11px] text-red-400">{generateMoreError}</p>
+                      <button
+                        type="button"
+                        onClick={() => void generateMoreThumbs()}
+                        className="h-7 min-h-0 rounded-md border border-red-500/40 px-2 text-[11px] text-red-300"
+                      >
+                        Retry
+                      </button>
+                    </div>
+                  ) : null}
                 </div>
               ) : (
                 <div className="flex min-h-[140px] flex-col items-center justify-center rounded-xl border border-dashed border-[#2C2C30] bg-[#0c0c0e] px-3 text-center">
@@ -1183,20 +1290,35 @@ export function VideoStudioForm({
         </div>
         <p className="mt-3 text-xs text-[#A1A1AA]">Status: {statusHint}</p>
         {processingError ? <p className="mt-2 text-sm text-red-400">{processingError}</p> : null}
+        {processingLog ? (
+          <details
+            className="mt-2 rounded-lg border border-[#2C2C30] bg-[#0c0c0e] p-2"
+            open={logOpen}
+            onToggle={(event) => setLogOpen((event.target as HTMLDetailsElement).open)}
+          >
+            <summary className="cursor-pointer text-xs text-[#A1A1AA]">Technical log</summary>
+            <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-all text-[10px] text-[#E4E4E7]">
+              {processingLog}
+            </pre>
+          </details>
+        ) : null}
         {processing === "FAILED" && videoId ? (
           <Button
             type="button"
             className="mt-3"
             onClick={async () => {
+              setRetrying(true);
               const res = await fetch(`/api/admin/videos/${videoId}`, {
                 method: "PATCH",
                 headers: { "content-type": "application/json" },
                 body: JSON.stringify({ action: "retry-processing" }),
               });
-              if (!res.ok) toast.error("Retry failed");
-              else {
+              if (!res.ok) {
+                setRetrying(false);
+                toast.error("Retry failed");
+              } else {
                 setProcessing("PROCESSING");
-                setProcessingLabel("Processing");
+                setProcessingLabel("Retrying");
                 toast.success("Processing restarted");
               }
             }}

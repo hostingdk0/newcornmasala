@@ -1,0 +1,2 @@
+ALTER TABLE "Video" ADD COLUMN "processingStage" TEXT NOT NULL DEFAULT '';
+ALTER TABLE "Video" ADD COLUMN "processingLog" TEXT NOT NULL DEFAULT '';

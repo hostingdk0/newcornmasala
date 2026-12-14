@@ -21,6 +21,7 @@ export type AdminVideoRow = {
   previewDurationSec: number;
   status: string;
   processingStatus: string;
+  processingStage?: string | null;
   processingProgress: number;
   createdAt: string;
   thumbnailUrl?: string | null;
@@ -144,7 +145,7 @@ export function VideoTable({ videos }: { videos: AdminVideoRow[] }) {
                 <div className="mt-1 flex flex-wrap gap-1">
                   <Badge variant={v.status === "PUBLISHED" ? "success" : "secondary"}>{v.status}</Badge>
                   <Badge variant={v.processingStatus === "READY" ? "success" : v.processingStatus === "FAILED" ? "destructive" : "warning"}>
-                    {processingLabel(v.processingStatus)}
+                    {processingLabel(v.processingStatus, v.processingStage)}
                     {v.processingStatus === "PROCESSING" ? ` ${v.processingProgress}%` : ""}
                   </Badge>
                 </div>
@@ -209,7 +210,7 @@ export function VideoTable({ videos }: { videos: AdminVideoRow[] }) {
                 </TableCell>
                 <TableCell>
                   <Badge variant={v.processingStatus === "READY" ? "success" : v.processingStatus === "FAILED" ? "destructive" : "warning"}>
-                    {processingLabel(v.processingStatus)}
+                    {processingLabel(v.processingStatus, v.processingStage)}
                     {v.processingStatus === "PROCESSING" ? ` ${v.processingProgress}%` : ""}
                   </Badge>
                 </TableCell>

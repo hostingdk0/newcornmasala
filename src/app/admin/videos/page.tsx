@@ -73,6 +73,7 @@ export default async function AdminVideosPage({
           previewDurationSec: v.previewDurationSec,
           status: v.status,
           processingStatus: v.processingStatus,
+          processingStage: v.processingStage,
           processingProgress: v.processingProgress,
           createdAt: v.createdAt.toISOString(),
           thumbnailUrl: assetUrl(v.assets, "THUMBNAIL", 86400),

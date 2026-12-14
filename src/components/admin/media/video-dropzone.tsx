@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import {
+  CircleAlert,
   CircleCheck,
   Film,
   Loader2,
@@ -47,6 +48,7 @@ type Props = {
   uploaded?: boolean;
   error?: string | null;
   statusText?: string | null;
+  statusKind?: "uploading" | "processing" | "ready" | "failed" | "retrying" | "idle";
   onRetry?: () => void;
   onCancel?: () => void;
 };
@@ -72,6 +74,7 @@ export function VideoDropzone({
   uploaded,
   error,
   statusText,
+  statusKind = "idle",
   onRetry,
   onCancel,
 }: Props) {
@@ -210,6 +213,21 @@ export function VideoDropzone({
               </button>
             ) : null}
           </div>
+        ) : statusKind === "failed" ? (
+          <p className="mt-2 flex items-center gap-1.5 text-xs text-red-400">
+            <CircleAlert className="h-3.5 w-3.5" />
+            {statusText || "Processing failed"}
+          </p>
+        ) : statusKind === "processing" || statusKind === "retrying" ? (
+          <p className="mt-2 flex items-center gap-1.5 text-xs text-[#FF7A00]">
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            {statusText || (statusKind === "retrying" ? "Retrying…" : "Processing")}
+          </p>
+        ) : statusKind === "ready" ? (
+          <p className="mt-2 flex items-center gap-1.5 text-xs text-emerald-400">
+            <CircleCheck className="h-3.5 w-3.5" />
+            {statusText || "Ready to publish"}
+          </p>
         ) : uploaded ? (
           <p className="mt-2 flex items-center gap-1.5 text-xs text-emerald-400">
             <CircleCheck className="h-3.5 w-3.5" />
@@ -218,8 +236,7 @@ export function VideoDropzone({
         ) : file ? (
           <p className="mt-2 text-xs text-[#A1A1AA]">{statusText || "Selected locally · uploading shortly"}</p>
         ) : (
-          <p className="mt-2 flex items-center gap-1.5 text-xs text-emerald-400">
-            <CircleCheck className="h-3.5 w-3.5" />
+          <p className="mt-2 flex items-center gap-1.5 text-xs text-[#A1A1AA]">
             {statusText || "Existing file on server"}
           </p>
         )}

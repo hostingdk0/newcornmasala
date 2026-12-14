@@ -48,7 +48,7 @@ export default async function EditVideoPage({
       <div>
         <h1 className="text-2xl font-semibold">Edit Video</h1>
         <p className="text-sm text-muted-foreground">
-          Public URL /{video.publicId} · {processingLabel(video.processingStatus)}
+          Public URL /{video.publicId} · {processingLabel(video.processingStatus, video.processingStage)}
           {video.processingStatus === "PROCESSING" ? ` ${video.processingProgress}%` : ""}
         </p>
       </div>
@@ -76,9 +76,11 @@ export default async function EditVideoPage({
           status: video.status,
           categoryId: video.categoryId,
           processingStatus: video.processingStatus,
-          processingLabel: processingLabel(video.processingStatus),
+          processingLabel: processingLabel(video.processingStatus, video.processingStage),
           processingProgress: video.processingProgress,
           processingError: video.processingError,
+          processingStage: video.processingStage,
+          processingLog: video.processingLog,
           durationSec: video.durationSec,
           thumbnailUrl: assetUrl(video.assets, "THUMBNAIL", 86400),
           thumbnailCustom: Boolean(thumb && isCustomThumbnailKey(thumb.storageKey)),

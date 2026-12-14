@@ -125,6 +125,8 @@ function normalizeLegacyRows(store: Store) {
     if (row.showRelated === undefined) row.showRelated = true;
     if (row.width === undefined) row.width = 0;
     if (row.height === undefined) row.height = 0;
+    if (row.processingStage === undefined) row.processingStage = "";
+    if (row.processingLog === undefined) row.processingLog = "";
   }
   for (const row of store.categories) {
     if (row.sortOrder === undefined) row.sortOrder = 0;

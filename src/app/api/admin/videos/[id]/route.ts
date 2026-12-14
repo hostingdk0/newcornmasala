@@ -41,6 +41,8 @@ function serializeVideo(video: {
   processingStatus: string;
   processingProgress: number;
   processingError: string | null;
+  processingStage?: string;
+  processingLog?: string;
   categoryId: string | null;
   assets?: VideoAsset[];
 }) {
@@ -60,9 +62,11 @@ function serializeVideo(video: {
     showRelated: video.showRelated,
     status: video.status,
     processingStatus: video.processingStatus,
-    processingLabel: processingLabel(video.processingStatus),
+    processingLabel: processingLabel(video.processingStatus, video.processingStage),
     processingProgress: video.processingProgress,
     processingError: video.processingError,
+    processingStage: video.processingStage || "",
+    processingLog: video.processingLog || "",
     categoryId: video.categoryId,
     url: `/${video.publicId}`,
     thumbnailUrl: assetUrl(assets, "THUMBNAIL", 86400),
@@ -146,8 +150,10 @@ export async function PATCH(
     const form = await request.formData();
     const action = String(form.get("action") || "update");
     if (action === "retry-processing") {
+      const hasPreview = video.assets.some((asset) => asset.kind === "PREVIEW");
+      const redoPreview = !hasPreview || video.processingStage === "preview" || video.processingStage === "probe";
       startBackgroundProcessing(id, {
-        generatePreviewFromOriginal: true,
+        generatePreviewFromOriginal: redoPreview,
         generateThumbnailFromOriginal: true,
         generateThumbnailOptions: true,
       });
@@ -369,8 +375,10 @@ export async function PATCH(
     return NextResponse.json({ ok: true, processingStatus: "PROCESSING" });
   }
   if (body.action === "retry-processing") {
+    const hasPreview = video.assets.some((asset) => asset.kind === "PREVIEW");
+    const redoPreview = !hasPreview || video.processingStage === "preview" || video.processingStage === "probe";
     startBackgroundProcessing(id, {
-      generatePreviewFromOriginal: true,
+      generatePreviewFromOriginal: redoPreview,
       generateThumbnailFromOriginal: true,
       generateThumbnailOptions: true,
     });

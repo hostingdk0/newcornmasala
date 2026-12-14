@@ -108,6 +108,8 @@ model Video {
   processingStatus   ProcessingStatus       @default(PENDING)
   processingProgress Int                    @default(0)
   processingError    String?
+  processingStage    String                 @default("")
+  processingLog      String                 @default("")
   rightsConfirmed    Boolean                @default(false)
   categoryId         String?
   category           Category?              @relation(fields: [categoryId], references: [id])

@@ -4,6 +4,11 @@ import path from "node:path";
 import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/db";
 import {
+  FfmpegError,
+  formatFfmpegLog,
+  PREVIEW_SCALE_FILTER,
+  ffmpegVersion,
+  fitPreviewSize,
   generatePreview,
   generateSuitableThumbnail,
   generateThumbnailOptions,
@@ -31,6 +36,29 @@ function bumpVideoPaths(publicId: number) {
   safeRevalidatePath("/");
   safeRevalidatePath(`/${publicId}`);
   safeRevalidatePath("/admin/videos");
+}
+
+async function setStage(
+  videoId: string,
+  stage: string,
+  extra?: { progress?: number; error?: string | null; log?: string; status?: "PROCESSING" | "FAILED" | "READY" },
+) {
+  await prisma.video.update({
+    where: { id: videoId },
+    data: {
+      processingStage: stage,
+      ...(extra?.progress != null ? { processingProgress: extra.progress } : {}),
+      ...(extra?.error !== undefined ? { processingError: extra.error } : {}),
+      ...(extra?.log !== undefined ? { processingLog: extra.log } : {}),
+      ...(extra?.status ? { processingStatus: extra.status } : {}),
+    },
+  });
+}
+
+function errorLog(error: unknown) {
+  if (error instanceof FfmpegError) return formatFfmpegLog(error.logs);
+  if (error instanceof Error) return error.stack || error.message;
+  return String(error);
 }
 
 async function storePublicFile(key: string, filePath: string, mimeType: string) {
@@ -244,13 +272,11 @@ export async function processVideoAssets(
   const existingPreview = video.assets.find((a) => a.kind === "PREVIEW");
   const existingThumb = video.assets.find((a) => a.kind === "THUMBNAIL");
   const existingIsCustom = Boolean(existingThumb && isCustomThumbnailKey(existingThumb.storageKey));
-  await prisma.video.update({
-    where: { id: videoId },
-    data: {
-      processingStatus: "PROCESSING",
-      processingProgress: 10,
-      processingError: null,
-    },
+  await setStage(videoId, "probe", {
+    status: "PROCESSING",
+    progress: 10,
+    error: null,
+    log: "",
   });
 
   try {
@@ -281,18 +307,41 @@ export async function processVideoAssets(
             : "Could not read video duration.",
         );
       }
-      return { durationSec: 0, width: 0, height: 0, hasAudio: false };
+      return {
+        durationSec: 0,
+        width: 0,
+        height: 0,
+        displayWidth: 0,
+        displayHeight: 0,
+        hasAudio: false,
+        videoCodec: "",
+        audioCodec: null,
+        pixFmt: "",
+        fps: 0,
+        rotation: 0,
+      };
     });
     if (!meta.durationSec) {
       throw new Error("Video duration could not be detected. Re-upload an MP4 or WebM file.");
     }
+    const fitted = fitPreviewSize(meta.displayWidth || meta.width || 2, meta.displayHeight || meta.height || 2);
+    const version = canTranscode ? await ffmpegVersion() : "unavailable";
     await prisma.video.update({
       where: { id: videoId },
       data: {
         durationSec: Math.round(meta.durationSec),
-        width: meta.width,
-        height: meta.height,
+        width: meta.displayWidth || meta.width,
+        height: meta.displayHeight || meta.height,
         processingProgress: 30,
+        processingStage: "preview",
+        processingLog: [
+          version,
+          `input coded ${meta.width}x${meta.height} display ${meta.displayWidth}x${meta.displayHeight}`,
+          `codec=${meta.videoCodec || "unknown"} pix=${meta.pixFmt || "unknown"} fps=${Number(meta.fps || 0).toFixed(3)} rotate=${meta.rotation} audio=${meta.audioCodec || (meta.hasAudio ? "yes" : "none")}`,
+          `planned preview ${fitted.width}x${fitted.height}`,
+          `vf ${PREVIEW_SCALE_FILTER}`,
+          "encoder libx264 profile=main level=4.0 pix_fmt=yuv420p aac-if-audio faststart",
+        ].join("\n"),
       },
     });
 
@@ -305,68 +354,74 @@ export async function processVideoAssets(
     }
 
     let previewPath: string | undefined;
+    let previewError: unknown = null;
     if (shouldPreview) {
-      previewPath = options?.previewSourcePath;
-      let previewDuration = video.previewDurationSec;
-      if (!previewPath) {
-        if (!canTranscode) {
-          throw new Error(
-            "FFmpeg is not available, so a preview could not be cut from the original. Upload a separate preview MP4.",
-          );
+      try {
+        previewPath = options?.previewSourcePath;
+        let previewDuration = video.previewDurationSec;
+        if (!previewPath) {
+          if (!canTranscode) {
+            throw new Error(
+              "FFmpeg is not available, so a preview could not be cut from the original. Upload a separate preview MP4.",
+            );
+          }
+          const preview = await generatePreview({
+            sourcePath,
+            startSec: video.previewStartSec,
+            durationSec: video.previewDurationSec,
+          });
+          previewPath = preview.path;
+          previewDuration = preview.durationSec;
+        } else if (canTranscode) {
+          const remuxed = await generatePreview({
+            sourcePath: previewPath,
+            startSec: 0,
+            durationSec: video.previewDurationSec,
+          });
+          await removeTemp(previewPath);
+          previewPath = remuxed.path;
+          previewDuration = remuxed.durationSec;
+        } else {
+          try {
+            previewDuration = (await probeVideo(previewPath)).durationSec || video.previewDurationSec;
+          } catch {
+            previewDuration = video.previewDurationSec;
+          }
         }
-        const preview = await generatePreview({
-          sourcePath,
-          startSec: video.previewStartSec,
-          durationSec: video.previewDurationSec,
-        });
-        previewPath = preview.path;
-        previewDuration = preview.durationSec;
-      } else if (canTranscode) {
-        const remuxed = await generatePreview({
-          sourcePath: previewPath,
-          startSec: 0,
-          durationSec: video.previewDurationSec,
-        });
-        await removeTemp(previewPath);
-        previewPath = remuxed.path;
-        previewDuration = remuxed.durationSec;
-      } else {
-        try {
-          previewDuration = (await probeVideo(previewPath)).durationSec || video.previewDurationSec;
-        } catch {
-          previewDuration = video.previewDurationSec;
-        }
-      }
 
-      const previewKey = `videos/${video.publicId}/preview-${Date.now()}.mp4`;
-      const previewSize = await storePublicFile(previewKey, previewPath, "video/mp4");
-      const stale = await prisma.videoAsset.findMany({ where: { videoId, kind: "PREVIEW" } });
-      await prisma.videoAsset.create({
-        data: {
-          videoId,
-          kind: "PREVIEW",
-          storageKey: previewKey,
-          bucket: "public",
-          mimeType: "video/mp4",
-          sizeBytes: previewSize,
-          durationSec: previewDuration,
-        },
-      });
-      for (const asset of stale) {
-        await storage()
-          .deleteObject({
-            key: asset.storageKey,
-            bucket: asset.bucket === "public" ? "public" : "private",
-          })
-          .catch(() => {});
-        await prisma.videoAsset.delete({ where: { id: asset.id } });
+        const previewKey = `videos/${video.publicId}/preview-${Date.now()}.mp4`;
+        const previewSize = await storePublicFile(previewKey, previewPath, "video/mp4");
+        const stale = await prisma.videoAsset.findMany({ where: { videoId, kind: "PREVIEW" } });
+        await prisma.videoAsset.create({
+          data: {
+            videoId,
+            kind: "PREVIEW",
+            storageKey: previewKey,
+            bucket: "public",
+            mimeType: "video/mp4",
+            sizeBytes: previewSize,
+            durationSec: previewDuration,
+          },
+        });
+        for (const asset of stale) {
+          await storage()
+            .deleteObject({
+              key: asset.storageKey,
+              bucket: asset.bucket === "public" ? "public" : "private",
+            })
+            .catch(() => {});
+          await prisma.videoAsset.delete({ where: { id: asset.id } });
+        }
+      } catch (error) {
+        previewError = error;
+        await setStage(videoId, "preview", {
+          log: errorLog(error),
+          error: error instanceof Error ? error.message : "Preview generation failed",
+        });
       }
     }
 
-    await prisma.video.update({
-      where: { id: videoId },
-      data: { processingProgress: 55 },
-    });
+    await setStage(videoId, "thumbnails", { progress: 55 });
 
     const latestVideo = await prisma.video.findUnique({
       where: { id: videoId },
@@ -379,6 +434,18 @@ export async function processVideoAssets(
     );
     const customThumb = options?.thumbnailSourcePath;
     const keepCustom = Boolean((existingIsCustom || latestIsCustom) && !customThumb);
+    let preservedAutoThumb = false;
+    if (!customThumb && !keepCustom && latestThumb) {
+      try {
+        await assertReadableImage(
+          latestThumb.storageKey,
+          latestThumb.bucket === "public" ? "public" : "private",
+        );
+        preservedAutoThumb = true;
+      } catch {
+        preservedAutoThumb = false;
+      }
+    }
     const wantOptions =
       !customThumb &&
       !keepCustom &&
@@ -446,25 +513,35 @@ export async function processVideoAssets(
         });
         generated.push(fallback);
       }
-      const preferred =
+      const preserveAtSec =
         options?.selectThumbnailAtSec != null
+          ? options.selectThumbnailAtSec
+          : preservedAutoThumb && latestThumb?.atSec != null
+            ? latestThumb.atSec / 1000
+            : null;
+      const preferred =
+        preserveAtSec != null
           ? generated.reduce(
               (best, item) =>
-                Math.abs(item.atSec - options.selectThumbnailAtSec!) <
-                Math.abs(best.atSec - options.selectThumbnailAtSec!)
-                  ? item
-                  : best,
+                Math.abs(item.atSec - preserveAtSec) < Math.abs(best.atSec - preserveAtSec) ? item : best,
               generated[0],
             )
           : pickDefaultThumbnail(generated);
-      await deleteAssetRows(staleOptions, new Set());
+      await deleteAssetRows(staleOptions, new Set(preservedAutoThumb && latestThumb ? [latestThumb.storageKey] : []));
       const storedOptions = await storeGeneratedOptions(videoId, video.publicId, generated);
-      const selectedOption =
-        storedOptions.find((item) => item.atSec === preferred.atSec) || storedOptions[0];
-      selectedKey = `videos/${video.publicId}/thumbnail-${Date.now()}.jpg`;
-      selectedMime = "image/jpeg";
-      selectedSize = await copyPublicImage(selectedOption.storageKey, selectedKey, selectedMime);
-      selectedAtSec = Math.round(selectedOption.atSec * 1000);
+      if (preservedAutoThumb && latestThumb && options?.selectThumbnailAtSec == null) {
+        selectedKey = latestThumb.storageKey;
+        selectedMime = latestThumb.mimeType;
+        selectedSize = latestThumb.sizeBytes;
+        selectedAtSec = latestThumb.atSec;
+      } else {
+        const selectedOption =
+          storedOptions.find((item) => item.atSec === preferred.atSec) || storedOptions[0];
+        selectedKey = `videos/${video.publicId}/thumbnail-${Date.now()}.jpg`;
+        selectedMime = "image/jpeg";
+        selectedSize = await copyPublicImage(selectedOption.storageKey, selectedKey, selectedMime);
+        selectedAtSec = Math.round(selectedOption.atSec * 1000);
+      }
       await assertReadableImage(selectedKey, "public");
       if (thumbSource.cleanup) await removeTemp(thumbSource.path);
     } else if (existingThumb) {
@@ -500,6 +577,14 @@ export async function processVideoAssets(
       where: { id: videoId },
       include: { assets: true },
     });
+    if (previewError) {
+      await setStage(videoId, "preview", {
+        status: "FAILED",
+        error: previewError instanceof Error ? previewError.message : "Preview generation failed",
+        log: errorLog(previewError),
+      });
+      throw previewError;
+    }
     if (!ready?.assets.some((a) => a.kind === "PREVIEW")) {
       throw new Error("Preview file was not stored. The video cannot be published yet.");
     }
@@ -512,6 +597,7 @@ export async function processVideoAssets(
       readyThumb.bucket === "public" ? "public" : "private",
     );
 
+    await setStage(videoId, "verify", { progress: 90 });
     const publish = options?.publishWhenReady || video.status === "PUBLISHED";
 
     await prisma.video.update({
@@ -520,6 +606,8 @@ export async function processVideoAssets(
         processingStatus: "READY",
         processingProgress: 100,
         processingError: null,
+        processingStage: "ready",
+        processingLog: "",
         status: publish ? "PUBLISHED" : video.status,
         publishedAt: publish
           ? video.status === "PUBLISHED"
@@ -532,11 +620,14 @@ export async function processVideoAssets(
 
     if (tempOriginal && sourcePath) await removeTemp(sourcePath);
   } catch (error) {
+    const current = await prisma.video.findUnique({ where: { id: videoId } });
     await prisma.video.update({
       where: { id: videoId },
       data: {
         processingStatus: "FAILED",
         processingError: error instanceof Error ? error.message : "Processing failed",
+        processingLog: errorLog(error),
+        processingStage: current?.processingStage || "failed",
         processingProgress: 0,
       },
     });
@@ -655,6 +746,9 @@ export async function generateMoreThumbnailOptions(videoId: string, count = 4) {
       count,
       excludeAtSec: existing.map((asset) => (asset.atSec || 0) / 1000),
     });
+    if (generated.length === 0) {
+      throw new Error("No additional distinct thumbnail frames could be generated.");
+    }
     await storeGeneratedOptions(videoId, video.publicId, generated);
     if (thumbSource.cleanup) await removeTemp(thumbSource.path);
   } finally {
